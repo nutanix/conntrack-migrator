@@ -15,7 +15,7 @@
 #ifndef DATA_TEMPLATE_H
 #define DATA_TEMPLATE_H
 
-#include "common.h"  /* for enum save_mode_op_type */
+#include "common.h"
 
 /**
  * This struct instructs the receiving end how to parse the conntrack
