@@ -31,7 +31,7 @@ struct data_template {
 
 /**
  * Allocate a data_template for @op_type.
- * - SAVE_IPS_OP uses CT_ATTR_LEGACY_NUM_BITS (21), matching a v1.0 SAVE payload.
+ * - SAVE_IPS_OP uses CT_ATTR_V1_NUM_BITS (21), matching the v1.0 SAVE payload.
  * - SAVE_PORT_ZONE_OP uses CT_ATTR_MAX, including the NAT reply slots.
  * - Caller frees the result with data_template_destroy().
  *

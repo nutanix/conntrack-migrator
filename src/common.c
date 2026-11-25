@@ -233,7 +233,7 @@ ensure_cli_arg_is_int_at_least(const char *arg_value, int *out_value,
 /**
  * Builds the zones_to_migrate hashtable from a parsed-CLI zone array.
  *
- * Inputs are already arity- and content-validated by check_zone_save_args
+ * Inputs are already arity- and content-validated by validate_save_zone_entries
  * (in main.c) before this is called, so a parse failure here is treated
  * as a defensive bug-in-caller and the partial table is torn down.
  *
@@ -467,9 +467,9 @@ destroy_save_mode_config(struct save_mode_config *save_config)
 }
 
 /**
- * Allocates a load_mode_config bundle for the legacy (IP-based) mode.
+ * Allocates a load_mode_config bundle for the IP-based mode.
  *
- * Legacy LOAD carries no zone information on the wire and needs no
+ * IP based LOAD carries no zone information on the wire and needs no
  * rewrite, so src_dst_zone_map is left NULL. apply_zone_rewrite() in
  * dbus_server.c short-circuits when op_type is LOAD_IPS_OP.
  *
@@ -477,7 +477,7 @@ destroy_save_mode_config(struct save_mode_config *save_config)
  *   pointer to the bundle. Process aborts on allocation failure.
  */
 struct load_mode_config *
-create_load_mode_config_for_legacy_mode(void)
+create_load_mode_config_for_ip_mode(void)
 {
     struct load_mode_config *load_config;
 
@@ -491,13 +491,13 @@ create_load_mode_config_for_legacy_mode(void)
  * (old_zone -> new_zone) src-to-dst zone map hashtable.
  *
  * Mirrors create_save_mode_config_for_port_zone_mode() on the SAVE side:
- * argv walking lives in main.c (check_zone_load_args, which validates
+ * argv walking lives in main.c (validate_load_zone_entries, which validates
  * and builds the src-to-dst zone map in one pass during pre-fork CLI
  * checking), and this function is a pure wrapper that takes ownership
  * of the map.
  *
  * Args:
- *   @src_dst_zone_map  hashtable built by check_zone_load_args(). Must
+ *   @src_dst_zone_map  hashtable built by validate_load_zone_entries(). Must
  *                      be non-NULL. Ownership transfers to the returned
  *                      bundle and is released by destroy_load_mode_config().
  *

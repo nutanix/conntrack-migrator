@@ -31,21 +31,20 @@
  *                                  MIN_ACCEPTABLE_VALUE_FOR_MODE);
  *
  * Rationale for the values:
- *   - mode:        valid op-mode IDs start at 1 (the upper bound is
- *                  separately enforced by check_mode()).
+ *   - mode:        valid op-mode IDs start at 1 (1..4 enforced by
+ *                  check_mode()).
  *   - num_entries: a zones/targets list of zero entries is not
  *                  meaningful, so callers require at least one.
  *   - num_ips:     zero is legitimate — it means "VM has no IPv4
- *                  NICs" (start_in_save_mode early-exits in that case).
+ *                  NICs" (SAVE_IP early-exits in that case).
  */
 #define MIN_ACCEPTABLE_VALUE_FOR_MODE         1
 #define MIN_ACCEPTABLE_VALUE_FOR_NUM_ENTRIES  1
 #define MIN_ACCEPTABLE_VALUE_FOR_NUM_IPS      0
 
 /**
- * Sub-mode tag: tells the rest of the daemon which SAVE-mode CLI layout
- * was detected from argv. Selects between IP-mode (filter CT entries by
- * IPv4 src/dst) and zone-mode (filter by CT zone).
+ * SAVE filter kind. Set once from CLI mode (SAVE_IP or SAVE_ZONE).
+ * Used by lower layers to pick IP vs zone filtering.
  */
 enum save_mode_op_type {
     SAVE_IPS_OP,
@@ -53,10 +52,8 @@ enum save_mode_op_type {
 };
 
 /**
- * Sub-mode tag: tells the rest of the daemon which LOAD-mode CLI layout
- * was detected from argv. Selects between IP-mode (legacy v1.0
- * pass-through, no zone awareness) and zone-mode (apply src->dst zone
- * rewrite before programming each CT entry).
+ * LOAD rewrite kind. Set once from CLI mode (LOAD_IP or LOAD_ZONE).
+ * LOAD_IP: pass-through. LOAD_ZONE: apply src->dst zone rewrite.
  */
 enum load_mode_op_type {
     LOAD_IPS_OP,
@@ -203,15 +200,15 @@ void
 destroy_save_mode_config(struct save_mode_config *);
 
 /**
- * Allocates a LOAD config for legacy IP mode. No zone rewrite.
+ * Allocates a LOAD config for IP mode. No zone rewrite.
  */
 struct load_mode_config *
-create_load_mode_config_for_legacy_mode(void);
+create_load_mode_config_for_ip_mode(void);
 
 /**
  * Wraps an old-zone to new-zone map in a LOAD config. Takes ownership.
  *
- * @src_dst_zone_map non-NULL map built by check_zone_load_args().
+ * @src_dst_zone_map non-NULL map built by validate_load_zone_entries().
  */
 struct load_mode_config *
 create_load_mode_config_for_port_zone_mode(GHashTable *);

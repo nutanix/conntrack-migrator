@@ -24,12 +24,29 @@
 #include "common.h"
 
 /**
- * Represents the mode of operation for the lmct_qemu_helper
+ * Mode of operation. Chosen explicitly on the CLI (argv[1]).
+ * 1/2 keep the old IP paths. 3/4 are the zone paths.
  */
 enum op_mode {
-    LOAD_MODE = 1, // Read from dbus and program entries into kernel
-    SAVE_MODE = 2  // Read from kernel and send to dbus
+    LOAD_IP_MODE = 1,   /* Destination: program CT entries (IP path) */
+    SAVE_IP_MODE = 2,   /* Source: capture CT entries by IP */
+    LOAD_ZONE_MODE = 3, /* Destination: program CT entries with zone remap */
+    SAVE_ZONE_MODE = 4  /* Source: capture CT entries by CT zone */
 };
+
+/* True for SAVE_IP_MODE and SAVE_ZONE_MODE. */
+static inline bool
+is_save_mode(enum op_mode mode)
+{
+    return mode == SAVE_IP_MODE || mode == SAVE_ZONE_MODE;
+}
+
+/* True for LOAD_IP_MODE and LOAD_ZONE_MODE. */
+static inline bool
+is_load_mode(enum op_mode mode)
+{
+    return mode == LOAD_IP_MODE || mode == LOAD_ZONE_MODE;
+}
 
 /**
  * Represents the arguments to be passed to the dbus_server thread.
@@ -47,12 +64,10 @@ struct dbus_targs {
     pthread_t tid;           // represents the thread id
     const char *helper_id;   // helper_id used to export the object
     bool *stop_flag;         // flag to stop the thread listening for events
-    enum op_mode mode;       // mode of operation LOAD/SAVE
-    enum save_mode_op_type save_op_type; // SAVE-only; consumed by on_save
+    enum op_mode mode;       // LOAD_IP / SAVE_IP / SAVE_ZONE / LOAD_ZONE
+    enum save_mode_op_type save_op_type; // SAVE family only; used by on_save
                                          // to size the outgoing data_template.
-                                         // Undefined in LOAD mode (on_save
-                                         // never fires there).
-    struct load_mode_config *load_config; // LOAD-only mode config. NULL in SAVE.
+    struct load_mode_config *load_config; // LOAD family only. NULL in SAVE.
 
     /* Loop shutdown coordination. See dbus_server_request_quit. */
     pthread_mutex_t loop_mu;

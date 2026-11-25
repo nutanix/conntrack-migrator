@@ -25,7 +25,7 @@
 
 /**
  * Allocate a data_template for @op_type.
- * - SAVE_IPS_OP uses CT_ATTR_LEGACY_NUM_BITS.
+ * - SAVE_IPS_OP uses CT_ATTR_V1_NUM_BITS (v1.0 / IP-mode schema).
  * - SAVE_PORT_ZONE_OP uses CT_ATTR_MAX.
  * - Allocation failure exits the process.
  *
@@ -42,7 +42,7 @@ data_template_new(enum save_mode_op_type op_type)
     int i;
     uint8_t num_bits;
 
-    num_bits = (op_type == SAVE_IPS_OP) ? CT_ATTR_LEGACY_NUM_BITS
+    num_bits = (op_type == SAVE_IPS_OP) ? CT_ATTR_V1_NUM_BITS
                                         : CT_ATTR_MAX;
 
     data_tmpl = g_malloc0(sizeof(struct data_template));

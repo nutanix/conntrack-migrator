@@ -23,12 +23,10 @@
  * capability.
  *
  * Usage:
- *  Legacy IP-based:
- *    - SAVE: DBUS_SYSTEM_BUS_ADDRESS=<addr> conntrack_migrator 2 <helper_id> <num_ips> <ip1> <ip2> ...
- *    - LOAD: DBUS_SYSTEM_BUS_ADDRESS=<addr> conntrack_migrator 1 <helper_id>
- *  Port/CT-zone-based:
- *    - SAVE: DBUS_SYSTEM_BUS_ADDRESS=<addr> conntrack_migrator 2 <helper_id> <N> <port_uuid_1> <old_ct_zone_1> ... <port_uuid_N> <old_ct_zone_N>
- *    - LOAD: DBUS_SYSTEM_BUS_ADDRESS=<addr> conntrack_migrator 1 <helper_id> <N> <port_uuid_1> <old_ct_zone_1> <new_ct_zone_1> ... <port_uuid_N> <old_ct_zone_N> <new_ct_zone_N>
+ *  - LOAD_IP   (1): DBUS_SYSTEM_BUS_ADDRESS=<addr> conntrack_migrator 1 <helper_id>
+ *  - SAVE_IP   (2): DBUS_SYSTEM_BUS_ADDRESS=<addr> conntrack_migrator 2 <helper_id> <num_ips> <ip1> <ip2> ...
+ *  - LOAD_ZONE (3): DBUS_SYSTEM_BUS_ADDRESS=<addr> conntrack_migrator 3 <helper_id> <N> <port_uuid_1> <old_ct_zone_1> <new_ct_zone_1> ... <port_uuid_N> <old_ct_zone_N> <new_ct_zone_N>
+ *  - SAVE_ZONE (4): DBUS_SYSTEM_BUS_ADDRESS=<addr> conntrack_migrator 4 <helper_id> <N> <port_uuid_1> <old_ct_zone_1> ... <port_uuid_N> <old_ct_zone_N>
  */
 
 #define _GNU_SOURCE
@@ -59,18 +57,15 @@
 #define MODE_ARG_INDEX                  1
 #define HELPER_ID_ARG_INDEX             2
 
-/* Legacy (IP-mode) names kept for backward compat with existing code. */
+/* IP-mode names. */
 #define NUM_IP_ADDR_ARG_INDEX           3
 #define IP_ADDR_LIST_ARG_INDEX          4
 
-/* Generic names that read cleanly for both IP and port-zone layouts. */
+/* Index for the number of entries and the start of the entries list. */
 #define NUM_ENTRIES_ARG_INDEX           3
 #define ENTRIES_LIST_START_ARG_INDEX    4
 
-/* Per-entry argv stride for the legacy IP layout and the new
- * (port_uuid, ct_zone[, new_ct_zone]) layout. IP_STRIDE is named (not
- * inlined as 1) so detect_save_mode_op_type() reads symmetrically against
- * its port-zone peer and the shape-mismatch error message is self-explanatory. */
+/* Stride for entries list for IP and port-zone modes. */
 #define IP_STRIDE                       1   /* <ip> */
 #define SAVE_PORT_ZONE_STRIDE           2   /* <port_uuid> <old_ct_zone> */
 #define LOAD_PORT_ZONE_STRIDE           3   /* <port_uuid> <old_ct_zone> <new_ct_zone> */
@@ -83,11 +78,9 @@
  * Filled by check_args() before the double fork and read by dmain()
  * in the grandchild.
  *
- * @mode selects the active union arm:
- *   SAVE_MODE: save_op_type
- *   LOAD_MODE: load_op_type
- *
- * @num_entries is the parsed IP or target count. 0 means no IPv4 NICs.
+ * @mode is one of LOAD_IP / SAVE_IP / SAVE_ZONE / LOAD_ZONE.
+ * save_op_type / load_op_type are filled once from @mode for lower layers.
+ * @num_entries is the IP or target count. 0 means no IPv4 NICs (SAVE_IP).
  */
 struct cli_mode_config {
     enum op_mode mode;
@@ -96,27 +89,23 @@ struct cli_mode_config {
         enum load_mode_op_type load_op_type;
     };
     int num_entries;
-    /* LOAD port-zone only: old_zone -> new_zone.
-     * Built in check_zone_load_args(), consumed by dmain().
-     * Ownership moves to create_load_mode_config_for_port_zone_mode()
-     * and is released by destroy_load_mode_config().
-     * NULL in SAVE mode and legacy LOAD mode. */
+    /* LOAD_ZONE only: old_zone -> new_zone. NULL otherwise. */
     GHashTable *src_dst_zone_map;
 };
 
 const char *lmct_config_path = "/etc/lmct_config";
 
-// Mode number to string
 const char *mode_to_string[] = {
-    [LOAD_MODE] = "LOAD",
-    [SAVE_MODE] = "SAVE"
+    [LOAD_IP_MODE] = "LOAD_IP",
+    [SAVE_IP_MODE] = "SAVE_IP",
+    [LOAD_ZONE_MODE] = "LOAD_ZONE",
+    [SAVE_ZONE_MODE] = "SAVE_ZONE"
 };
 
 struct ct_delete_args ct_del_args = {
-    .op_type = SAVE_IPS_OP,       /* overwritten in start_in_save_mode */
-    /* Only the active union arm is named; the other arm overlays the
-     * same memory and is zero-initialised by the {0} default. Naming
-     * both arms here would trip -Woverride-init. */
+    .op_type = SAVE_IPS_OP,       /* overwritten in start_in_save_*_mode */
+    /* Only the active union arm is named;
+     * The other arm are zero-initialised by the {0} default. */
     .ips_migrated = NULL,
     .ips_on_host = NULL,
     .clear_called = false,
@@ -145,7 +134,7 @@ set_thread_name(pthread_t tid, const char *name)
 
 /**
  * Publish the socket-bind result.
- * - Wakes start_in_save_mode.
+ * - Wakes the SAVE start path waiting on bind.
  * - Called on open failure and after bind returns.
  *
  * Args:
@@ -357,115 +346,71 @@ create_delete_thread(void)
 }
 
 /**
- * Start the SAVE workers, then dump the live flows.
- * - No entries, or more than 127 IPs: return 0 and start nothing.
- * - Record the migrated set on ct_del_args and start the delete thread.
- * - IP mode: src and dst event threads. Zone mode: one event thread.
- * - Dump only after those sockets are bound.
- * - On failure, join whatever started and wake the delete thread.
- *
- * Args:
- *   @save_config entries to migrate.
- *   @stop_flag   shared stop flag for the event threads.
- *
- * Returns:
- *   0 on success, -1 otherwise.
+ * Wake the delete thread and join it. Used on SAVE start failure.
+ */
+static void
+wake_and_join_delete_thread(void)
+{
+    pthread_mutex_lock(&ct_del_args.mutex);
+    ct_del_args.clear_called = true;
+    pthread_cond_signal(&ct_del_args.clear_called_cond);
+    pthread_mutex_unlock(&ct_del_args.mutex);
+    pthread_join(ct_del_args.tid, NULL);
+}
+
+/**
+ * SAVE_IP path: src+dst event threads, then dump.
+ * - No IPs, or more than 127 IPs: return 0 and start nothing.
  */
 static int
-start_in_save_mode(struct save_mode_config *save_config, bool *stop_flag)
+start_in_save_ip_mode(struct save_mode_config *save_config, bool *stop_flag)
 {
-    struct ct_events_targs *src_targs  = NULL;
-    struct ct_events_targs *dst_targs  = NULL;
-    struct ct_events_targs *zone_targs = NULL;
+    struct ct_events_targs *src_targs = NULL;
+    struct ct_events_targs *dst_targs = NULL;
     uint32_t num_entries;
 
-    /* Common: arity + early exits. The "no entries" path is not an
-     * error in either mode (e.g. a VM with no IPv4 NICs in IP mode);
-     * QEMU expects the helper to live for the migration window, so we
-     * just skip starting the worker threads and let the DBus loop run. */
-    if (save_config->op_type == SAVE_IPS_OP) {
-        num_entries = g_hash_table_size(save_config->ips_to_migrate);
-    } else {
-        num_entries = g_hash_table_size(save_config->zones_to_migrate);
-    }
+    num_entries = g_hash_table_size(save_config->ips_to_migrate);
     if (num_entries == 0) {
-        LOG(INFO, "%s: No entries to migrate (op_type=%s); skipping save "
-            "mode threads", __func__,
-            convert_save_mode_op_type_to_string(save_config->op_type));
+        LOG(INFO, "%s: No IPs to migrate; skipping save threads", __func__);
         return 0;
     }
-    /* IP-only: BPF filter cap. Zone mode does in-callback matching so
-     * the per-IP limit does not apply. */
-    if (save_config->op_type == SAVE_IPS_OP &&
-        num_entries > MAX_IP_ADDRESSES_SUPPORTED) {
+    if (num_entries > MAX_IP_ADDRESSES_SUPPORTED) {
         LOG(WARNING, "Number of IP addresses exceeds the max limit: %d. "
             "No Conntrack Migration will be performed.",
             MAX_IP_ADDRESSES_SUPPORTED);
         return 0;
     }
 
-    /* Common: wire up the delete-thread state, then create the thread.
-     * The delete thread is started in BOTH modes; the body of
-     * _delete_ct_entries dispatches on op_type when on_clear wakes it up.
-     * NOTE: ct_del_args is an extern global. */
-    ct_del_args.op_type = save_config->op_type;
-    if (save_config->op_type == SAVE_IPS_OP) {
-        ct_del_args.ips_migrated = save_config->ips_to_migrate;
-    } else {
-        ct_del_args.zones_migrated = save_config->zones_to_migrate;
-    }
+    ct_del_args.op_type = SAVE_IPS_OP;
+    ct_del_args.ips_migrated = save_config->ips_to_migrate;
     if (create_delete_thread() != 0) {
         return -1;
     }
 
-    /* Mode-specific: create the events thread(s). IP mode runs two
-     * BPF-filtered threads (src + dst). Zone mode runs one unfiltered
-     * thread; the callback handles zone matching in-process because
-     * BPF cannot filter on CT zone. */
-    if (save_config->op_type == SAVE_IPS_OP) {
-        if (create_events_thread(save_config, stop_flag, true,
-                                 "ct_events_src", &src_targs) != 0) {
-            goto cleanup_delete_thread;
-        }
-        if (create_events_thread(save_config, stop_flag, false,
-                                 "ct_events_dst", &dst_targs) != 0) {
-            goto cleanup_delete_thread;
-        }
-    } else {
-        if (create_events_thread(save_config, stop_flag, false,
-                                 "ct_events_zone", &zone_targs) != 0) {
-            goto cleanup_delete_thread;
-        }
+    if (create_events_thread(save_config, stop_flag, true,
+                             "ct_events_src", &src_targs) != 0) {
+        goto cleanup_delete_thread;
+    }
+    if (create_events_thread(save_config, stop_flag, false,
+                             "ct_events_dst", &dst_targs) != 0) {
+        goto cleanup_delete_thread;
     }
 
-    /* Wait until each events socket is bound, then dump. A NEW or
-     * DESTROY in the gap before bind would be in neither place. */
-    if (save_config->op_type == SAVE_IPS_OP) {
-        if (!wait_until_events_socket_ready(src_targs) ||
-            !wait_until_events_socket_ready(dst_targs)) {
-            goto cleanup_delete_thread;
-        }
-    } else if (!wait_until_events_socket_ready(zone_targs)) {
+    if (!wait_until_events_socket_ready(src_targs) ||
+        !wait_until_events_socket_ready(dst_targs)) {
         goto cleanup_delete_thread;
     }
 
     dump_conntrack(save_config);
 
-    if (save_config->op_type == SAVE_IPS_OP) {
-        pthread_join(src_targs->tid, NULL);
-        pthread_join(dst_targs->tid, NULL);
-        free_events_targs(src_targs);
-        free_events_targs(dst_targs);
-    } else {
-        pthread_join(zone_targs->tid, NULL);
-        free_events_targs(zone_targs);
-    }
+    pthread_join(src_targs->tid, NULL);
+    pthread_join(dst_targs->tid, NULL);
+    free_events_targs(src_targs);
+    free_events_targs(dst_targs);
     pthread_join(ct_del_args.tid, NULL);
     return 0;
 
 cleanup_delete_thread:
-    /* Stop any events thread that did start, then wake the delete
-     * thread so it does not block on clear_called_cond. */
     *stop_flag = true;
     if (src_targs != NULL) {
         pthread_join(src_targs->tid, NULL);
@@ -473,29 +418,66 @@ cleanup_delete_thread:
     if (dst_targs != NULL) {
         pthread_join(dst_targs->tid, NULL);
     }
+    wake_and_join_delete_thread();
+    free_events_targs(src_targs);
+    free_events_targs(dst_targs);
+    return -1;
+}
+
+/**
+ * SAVE_ZONE path: one zone event thread, then dump.
+ * - No zones: return 0 and start nothing.
+ */
+static int
+start_in_save_zone_mode(struct save_mode_config *save_config, bool *stop_flag)
+{
+    struct ct_events_targs *zone_targs = NULL;
+    uint32_t num_entries;
+
+    num_entries = g_hash_table_size(save_config->zones_to_migrate);
+    if (num_entries == 0) {
+        LOG(INFO, "%s: No zones to migrate; skipping save threads", __func__);
+        return 0;
+    }
+
+    ct_del_args.op_type = SAVE_PORT_ZONE_OP;
+    ct_del_args.zones_migrated = save_config->zones_to_migrate;
+    if (create_delete_thread() != 0) {
+        return -1;
+    }
+
+    if (create_events_thread(save_config, stop_flag, false,
+                             "ct_events_zone", &zone_targs) != 0) {
+        goto cleanup_delete_thread;
+    }
+
+    if (!wait_until_events_socket_ready(zone_targs)) {
+        goto cleanup_delete_thread;
+    }
+
+    dump_conntrack(save_config);
+
+    pthread_join(zone_targs->tid, NULL);
+    free_events_targs(zone_targs);
+    pthread_join(ct_del_args.tid, NULL);
+    return 0;
+
+cleanup_delete_thread:
+    *stop_flag = true;
     if (zone_targs != NULL) {
         pthread_join(zone_targs->tid, NULL);
     }
-    pthread_mutex_lock(&ct_del_args.mutex);
-    ct_del_args.clear_called = true;
-    pthread_cond_signal(&ct_del_args.clear_called_cond);
-    pthread_mutex_unlock(&ct_del_args.mutex);
-    pthread_join(ct_del_args.tid, NULL);
-    free_events_targs(src_targs);
-    free_events_targs(dst_targs);
+    wake_and_join_delete_thread();
     free_events_targs(zone_targs);
     return -1;
 }
 
 /**
- * Creates the ips_to_migrate hashtable from the legacy SAVE-mode CLI.
+ * Creates the ips_to_migrate hashtable from the IP based SAVE-mode CLI args.
  *
  * Args:
  *   @argv    array of CLI args.
- *   @num_ips declared IP count from cli_mode_config.num_entries
- *            (already validated by check_ip_save_args pre-fork). May
- *            legitimately be 0 ("VM has no IPv4 NICs"; see the early
- *            exit in start_in_save_mode).
+ *   @num_ips Verified IP count from cli_mode_config.num_entries.
  *
  * Returns:
  *   Resulting hashtable containing IP address(uint32_t) as key.
@@ -516,7 +498,7 @@ create_ips_ht_from_args(const char *const argv[], int num_ips)
 }
 
 /**
- * Build the zones_to_migrate table from the SAVE port-zone CLI.
+ * Build the zones_to_migrate table from the SAVE port-zone CLI args.
  * - Reads the old_ct_zone column. port_uuid is not stored.
  *
  * Args:
@@ -564,117 +546,16 @@ create_zones_ht_from_args(const char *const argv[], int n_entries)
 }
 
 /**
- * Pick the SAVE layout from the trailing argument count.
- * - No list: SAVE_IPS_OP and @out_n_entries = 0.
- * - N IPs: SAVE_IPS_OP.
- * - N port/zone pairs: SAVE_PORT_ZONE_OP.
- * - Any other shape calls errx().
- *
- * Args:
- *   @argc          argument count.
- *   @argv          CLI arguments.
- *   @out_n_entries declared N. 0 when there is no list.
- *
- * Returns:
- *   Detected sub-mode.
- */
-static enum save_mode_op_type
-detect_save_mode_op_type(int argc, const char *const argv[], int *out_n_entries)
-{
-    int n;
-    int remaining;
-
-    if (argc <= ENTRIES_LIST_START_ARG_INDEX) {
-        *out_n_entries = 0;
-        return SAVE_IPS_OP;
-    }
-
-    ensure_cli_arg_is_int_at_least(argv[NUM_ENTRIES_ARG_INDEX], &n,
-                                   "num_entries",
-                                   MIN_ACCEPTABLE_VALUE_FOR_NUM_ENTRIES);
-    *out_n_entries = n;
-
-    remaining = argc - ENTRIES_LIST_START_ARG_INDEX;
-
-    if (remaining == n * IP_STRIDE) {
-        return SAVE_IPS_OP;
-    }
-    if (remaining == n * SAVE_PORT_ZONE_STRIDE) {
-        return SAVE_PORT_ZONE_OP;
-    }
-
-    errx(EXIT_FAILURE,
-        "SAVE mode: argv shape mismatch. N=%d, expected %d args (IP form) "
-        "or %d args (port-zone form), got %d.",
-        n, n * IP_STRIDE, n * SAVE_PORT_ZONE_STRIDE, remaining);
-}
-
-/**
- * Pick the LOAD layout.
- * - argc == 3: LOAD_IPS_OP and @out_n_entries = 0.
- * - argc == 4 + 3*N: LOAD_PORT_ZONE_OP.
- * - Anything else calls errx(). No fallback to legacy LOAD.
- *
- * Args:
- *   @argc          argument count.
- *   @argv          CLI arguments.
- *   @out_n_entries declared N. 0 for legacy LOAD.
- *
- * Returns:
- *   Detected sub-mode.
- */
-static enum load_mode_op_type
-detect_load_mode_op_type(int argc, const char *const argv[], int *out_n_entries)
-{
-    int n;
-    int remaining;
-
-    if (argc == HELPER_ID_ARG_INDEX + 1) {   /* argc == 3: legacy LOAD */
-        *out_n_entries = 0;
-        return LOAD_IPS_OP;
-    }
-
-    if (argc <= ENTRIES_LIST_START_ARG_INDEX) {
-        errx(EXIT_FAILURE,
-             "LOAD mode: trailing args present but no port-zone list. "
-             "Expected `conntrack_migrator 1 <helper_id>` or "
-             "`conntrack_migrator 1 <helper_id> <N> "
-             "<port_uuid> <old_zone> <new_zone> ...`.");
-    }
-
-    ensure_cli_arg_is_int_at_least(argv[NUM_ENTRIES_ARG_INDEX], &n,
-                                   "LOAD num_entries",
-                                   MIN_ACCEPTABLE_VALUE_FOR_NUM_ENTRIES);
-    *out_n_entries = n;
-
-    remaining = argc - ENTRIES_LIST_START_ARG_INDEX;
-
-    if (remaining == n * LOAD_PORT_ZONE_STRIDE) {
-        return LOAD_PORT_ZONE_OP;
-    }
-
-    errx(EXIT_FAILURE,
-         "LOAD mode: argv shape mismatch. N=%d, expected %d args "
-         "(port-zone form), got %d.",
-         n, n * LOAD_PORT_ZONE_STRIDE, remaining);
-}
-
-/**
- * Checks if the mode passed is either LOAD or SAVE.
- *
- * Called once pre-fork from check_args(); an out-of-set mode aborts
- * the process via errx() before fork happens, so dmain() is guaranteed
- * to receive a valid cli_mode_config.mode value.
- *
- * Args:
- *   @mode operating mode
+ * Checks mode is one of 1..4.
  */
 static void
 check_mode(int mode)
 {
-    if ((mode != LOAD_MODE) && (mode != SAVE_MODE)) {
-        errx(EXIT_FAILURE, "Incorrect mode passed. Should be 1 (LOAD) or "
-                "2 (SAVE)\n");
+    if (mode != LOAD_IP_MODE && mode != SAVE_IP_MODE &&
+        mode != LOAD_ZONE_MODE && mode != SAVE_ZONE_MODE) {
+        errx(EXIT_FAILURE,
+             "Incorrect mode passed. Should be 1 (LOAD_IP), 2 (SAVE_IP), "
+             "3 (LOAD_ZONE), or 4 (SAVE_ZONE)\n");
     }
 }
 
@@ -691,18 +572,21 @@ check_mode(int mode)
  *   New config, or NULL if the hashtable cannot be built.
  */
 static struct save_mode_config *
-build_save_mode_config(const char *const argv[],
+build_save_ip_config(const char *const argv[],
+                     const struct cli_mode_config *cli)
+{
+    GHashTable *ips_to_migrate =
+        create_ips_ht_from_args(argv, cli->num_entries);
+    if (ips_to_migrate == NULL) {
+        return NULL;
+    }
+    return create_save_mode_config_for_ip_mode(ips_to_migrate);
+}
+
+static struct save_mode_config *
+build_save_zone_config(const char *const argv[],
                        const struct cli_mode_config *cli)
 {
-    if (cli->save_op_type == SAVE_IPS_OP) {
-        GHashTable *ips_to_migrate =
-            create_ips_ht_from_args(argv, cli->num_entries);
-        if (ips_to_migrate == NULL) {
-            return NULL;
-        }
-        return create_save_mode_config_for_ip_mode(ips_to_migrate);
-    }
-
     GHashTable *zones_ht = create_zones_ht_from_args(argv, cli->num_entries);
     if (zones_ht == NULL) {
         return NULL;
@@ -710,51 +594,31 @@ build_save_mode_config(const char *const argv[],
     return create_save_mode_config_for_port_zone_mode(zones_ht);
 }
 
-/**
- * Build the LOAD config from the parsed CLI.
- * - Legacy mode has no zone map.
- * - Port-zone mode takes ownership of cli->src_dst_zone_map.
- *
- * Args:
- *   @cli parsed CLI. Caller is in LOAD mode.
- *
- * Returns:
- *   New config.
- */
 static struct load_mode_config *
-build_load_mode_config(const struct cli_mode_config *cli)
+build_load_ip_config(void)
+{
+    LOG(INFO, "%s: LOAD_IP mode (no zone rewrite)", __func__);
+    return create_load_mode_config_for_ip_mode();
+}
+
+static struct load_mode_config *
+build_load_zone_config(const struct cli_mode_config *cli)
 {
     struct load_mode_config *load_config;
-
-    if (cli->load_op_type == LOAD_IPS_OP) {
-        LOG(INFO, "%s: LOAD legacy mode (no zone rewrite)", __func__);
-        return create_load_mode_config_for_legacy_mode();
-    }
 
     load_config = create_load_mode_config_for_port_zone_mode(cli->src_dst_zone_map);
     if (load_config == NULL) {
         LOG(ERROR, "%s: failed to create load_config", __func__);
         return NULL;
     }
-    LOG(INFO, "%s: LOAD port-zones mode, %d src-to-dst zone map entries",
+    LOG(INFO, "%s: LOAD_ZONE mode, %d src-to-dst zone map entries",
         __func__, cli->num_entries);
     return load_config;
 }
 
 /**
  * Fill the dbus args and start the dbus thread.
- * - LOAD mode builds load_config. SAVE leaves it NULL.
- *
- * Args:
- *   @args           thread args to fill.
- *   @cli            parsed CLI.
- *   @helper_id      helper id for the dbus object.
- *   @stop_flag      shared stop flag.
- *   @loop_mu_inited set true once loop_mu is initialised.
- *
- * Returns:
- *   0 on success, EINVAL if the LOAD config cannot be built,
- *   EAGAIN if the mutex or thread cannot be created.
+ * - LOAD_IP / LOAD_ZONE build load_config. SAVE leaves it NULL.
  */
 static int
 start_dbus_server(struct dbus_targs *args, const struct cli_mode_config *cli,
@@ -765,8 +629,8 @@ start_dbus_server(struct dbus_targs *args, const struct cli_mode_config *cli,
     args->helper_id = helper_id;
     args->stop_flag = stop_flag;
     args->mode = cli->mode;
-    args->save_op_type = (cli->mode == SAVE_MODE) ? cli->save_op_type
-                                                  : SAVE_IPS_OP;
+    args->save_op_type = is_save_mode(cli->mode) ? cli->save_op_type
+                                                 : SAVE_IPS_OP;
     args->load_config = NULL;
     args->loop = NULL;
     args->should_quit = false;
@@ -778,9 +642,13 @@ start_dbus_server(struct dbus_targs *args, const struct cli_mode_config *cli,
     }
     *loop_mu_inited = true;
 
-    /* LOAD mode only. SAVE leaves load_config NULL. */
-    if (cli->mode == LOAD_MODE) {
-        args->load_config = build_load_mode_config(cli);
+    if (cli->mode == LOAD_IP_MODE) {
+        args->load_config = build_load_ip_config();
+        if (args->load_config == NULL) {
+            return EINVAL;
+        }
+    } else if (cli->mode == LOAD_ZONE_MODE) {
+        args->load_config = build_load_zone_config(cli);
         if (args->load_config == NULL) {
             return EINVAL;
         }
@@ -866,13 +734,22 @@ dmain(int argc, const char *const argv[], const struct cli_mode_config *cli)
     }
     dbus_started = true;
 
-    if (cli->mode == SAVE_MODE) {
-        save_config = build_save_mode_config(argv, cli);
+    if (cli->mode == SAVE_IP_MODE) {
+        save_config = build_save_ip_config(argv, cli);
         if (save_config == NULL) {
             rc = EINVAL;
             goto cleanup;
         }
-        if (start_in_save_mode(save_config, &stop_flag) != 0) {
+        if (start_in_save_ip_mode(save_config, &stop_flag) != 0) {
+            rc = EAGAIN;
+        }
+    } else if (cli->mode == SAVE_ZONE_MODE) {
+        save_config = build_save_zone_config(argv, cli);
+        if (save_config == NULL) {
+            rc = EINVAL;
+            goto cleanup;
+        }
+        if (start_in_save_zone_mode(save_config, &stop_flag) != 0) {
             rc = EAGAIN;
         }
     }
@@ -911,18 +788,16 @@ err_usage(void)
 {
     errx(EXIT_FAILURE,
         "Usage:\n"
-        "  Legacy IP-based:\n"
-        "    SAVE mode: DBUS_SYSTEM_BUS_ADDRESS=<addr> conntrack_migrator 2 "
-            "<helper_id> <num_ips> <ip1> <ip2> ...\n"
-        "    LOAD mode: DBUS_SYSTEM_BUS_ADDRESS=<addr> conntrack_migrator 1 "
+        "  LOAD_IP   (1): DBUS_SYSTEM_BUS_ADDRESS=<addr> conntrack_migrator 1 "
             "<helper_id>\n"
-        "  Port/CT-zone-based:\n"
-        "    SAVE mode: DBUS_SYSTEM_BUS_ADDRESS=<addr> conntrack_migrator 2 "
-            "<helper_id> <N> <port_uuid_1> <old_ct_zone_1> ... "
-            "<port_uuid_N> <old_ct_zone_N>\n"
-        "    LOAD mode: DBUS_SYSTEM_BUS_ADDRESS=<addr> conntrack_migrator 1 "
+        "  SAVE_IP   (2): DBUS_SYSTEM_BUS_ADDRESS=<addr> conntrack_migrator 2 "
+            "<helper_id> <num_ips> <ip1> <ip2> ...\n"
+        "  LOAD_ZONE (3): DBUS_SYSTEM_BUS_ADDRESS=<addr> conntrack_migrator 3 "
             "<helper_id> <N> <port_uuid_1> <old_ct_zone_1> <new_ct_zone_1> "
             "... <port_uuid_N> <old_ct_zone_N> <new_ct_zone_N>\n"
+        "  SAVE_ZONE (4): DBUS_SYSTEM_BUS_ADDRESS=<addr> conntrack_migrator 4 "
+            "<helper_id> <N> <port_uuid_1> <old_ct_zone_1> ... "
+            "<port_uuid_N> <old_ct_zone_N>\n"
         "NOTE: DBUS_SYSTEM_BUS_ADDRESS env variable must be set.\n");
 }
 
@@ -940,61 +815,43 @@ check_dbus_address_env(void)
 }
 
 /**
- * Performs checks on args when started in save mode (legacy IP form).
- *
- * Checks performed:
- * 1. Num of ip address param is present and is non-negative.
- * 2. The ip address list size matches the num of ip addresses provided.
- *
- * NOTE: this is the legacy SAVE validator, kept verbatim from the original
- * implementation. The 127-IP cap referenced in the original docstring is
- * enforced later in start_in_save_mode().
+ * Per-entry checks for SAVE_IP after CLI shape is already validated.
+ * Individual IP strings are validated when the hashtable is built.
  *
  * Args:
- *   @argc num of arguments.
- *   @argv array of CLI arguments.
+ *   @n_entries declared IP count.
+ *   @argv      CLI arguments.
  */
 static void
-check_ip_save_args(int argc, const char *const argv[])
+validate_save_ip_entries(int n_entries, const char *const argv[])
 {
-    int num_ip_addr;
+    (void) argv;
 
-    if (argc < 4) {
-        errx(EXIT_FAILURE, "Number of IP addresses not present in args");
-    }
-
-    /* min_value = 0 (not 1) because num_ip_addr == 0 is the legitimate
-     * "VM has no IPv4 NICs" case. The helper rejects negatives and
-     * non-numeric input; we still need the count-vs-argc check below
-     * to catch "I declared 5 IPs but only passed 2". */
-    ensure_cli_arg_is_int_at_least(argv[NUM_IP_ADDR_ARG_INDEX], &num_ip_addr,
-                                   "num_ips", MIN_ACCEPTABLE_VALUE_FOR_NUM_IPS);
-    if (num_ip_addr > (argc - IP_ADDR_LIST_ARG_INDEX)) {
+    if (n_entries < MIN_ACCEPTABLE_VALUE_FOR_NUM_IPS) {
         errx(EXIT_FAILURE,
-             "Declared num_ips (%d) exceeds the number of IP addresses "
-             "supplied in argv (%d)",
-             num_ip_addr, argc - IP_ADDR_LIST_ARG_INDEX);
+             "SAVE_IP: num_ips (%d) must be >= %d",
+             n_entries, MIN_ACCEPTABLE_VALUE_FOR_NUM_IPS);
     }
 }
 
 /**
- * Check each SAVE port-zone entry. The count is already known.
+ * Per-entry checks for SAVE_ZONE after CLI shape is already validated.
  * - port_uuid must be a valid port UUID and must not repeat.
  * - old_ct_zone must be a uint16.
  * - The first bad entry calls errx().
  *
  * Args:
- *   @n    declared entry count.
- *   @argv CLI arguments.
+ *   @n_entries declared entry count.
+ *   @argv      CLI arguments.
  */
 static void
-check_zone_save_args(int n, const char *const argv[])
+validate_save_zone_entries(int n_entries, const char *const argv[])
 {
     int i;
     const int old_zone_offset = 1;
     GHashTable *seen_uuids = g_hash_table_new(g_str_hash, g_str_equal);
 
-    for (i = 0; i < n; i++) {
+    for (i = 0; i < n_entries; i++) {
         int base = ENTRIES_LIST_START_ARG_INDEX + (i * SAVE_PORT_ZONE_STRIDE);
         const char *port_uuid = argv[base];
         const char *zone_str  = argv[base + old_zone_offset];
@@ -1025,20 +882,21 @@ check_zone_save_args(int n, const char *const argv[])
 }
 
 /**
- * Check each LOAD port-zone triple and build old_zone -> new_zone.
+ * Per-entry checks for LOAD_ZONE after CLI shape is already validated.
+ * Also builds the old_zone -> new_zone map used at load time.
  * - port_uuid is checked and not stored.
  * - A repeated old_zone keeps the last new_zone and logs a warning.
  * - A bad UUID or zone calls errx().
  *
  * Args:
- *   @n    declared entry count.
- *   @argv CLI arguments.
+ *   @n_entries declared entry count.
+ *   @argv      CLI arguments.
  *
  * Returns:
  *   New map. The caller owns it.
  */
 static GHashTable *
-check_zone_load_args(int n, const char *const argv[])
+validate_load_zone_entries(int n_entries, const char *const argv[])
 {
     GHashTable *src_dst_zone_map;
     int i;
@@ -1047,7 +905,7 @@ check_zone_load_args(int n, const char *const argv[])
 
     src_dst_zone_map = g_hash_table_new(g_direct_hash, g_direct_equal);
 
-    for (i = 0; i < n; i++) {
+    for (i = 0; i < n_entries; i++) {
         int base = ENTRIES_LIST_START_ARG_INDEX + (i * LOAD_PORT_ZONE_STRIDE);
         const char *port_uuid    = argv[base];
         const char *old_zone_str = argv[base + old_zone_offset];
@@ -1095,88 +953,111 @@ check_zone_load_args(int n, const char *const argv[])
 }
 
 /**
- * Check SAVE arguments.
- * - Detect IP vs port-zone, then run that checker.
- * - Write the detected op type and N when the output pointers are non-NULL.
- *
- * Args:
- *   @argc          argument count.
- *   @argv          CLI arguments.
- *   @out_op_type   detected sub-mode. May be NULL.
- *   @out_n_entries declared N. 0 when there is no IP list. May be NULL.
+ * SAVE_IP CLI shape check. Writes num_entries.
+ * - argc == 3 means zero IPs.
+ * - Otherwise parse N, check shape, then validate entries.
  */
 static void
-check_save_mode_args(int argc, const char *const argv[],
-                     enum save_mode_op_type *out_op_type,
-                     int *out_n_entries)
+check_save_ip_cli_args(int argc, const char *const argv[], int *out_n_entries)
 {
-    int n_entries = 0;
-    enum save_mode_op_type op_type =
-        detect_save_mode_op_type(argc, argv, &n_entries);
+    int n_entries;
 
-    if (op_type == SAVE_IPS_OP) {
-        check_ip_save_args(argc, argv);
-    } else {
-        if (op_type == SAVE_PORT_ZONE_OP) {
-            check_zone_save_args(n_entries, argv);
-        } else {
-            errx(EXIT_FAILURE, "Invalid save mode op_type: %d", op_type);
-        }
+    if (argc == HELPER_ID_ARG_INDEX + 1) {
+        *out_n_entries = 0;
+        return;
     }
 
-    if (out_op_type != NULL) {
-        *out_op_type = op_type;
+    if (argc <= ENTRIES_LIST_START_ARG_INDEX) {
+        errx(EXIT_FAILURE,
+             "SAVE_IP: missing IP list. Expected "
+             "`conntrack_migrator 2 <helper_id> <num_ips> <ip1> <ip2> ...`.");
     }
-    if (out_n_entries != NULL) {
-        *out_n_entries = n_entries;
+
+    ensure_cli_arg_is_int_at_least(argv[NUM_IP_ADDR_ARG_INDEX], &n_entries,
+                                   "num_ips", MIN_ACCEPTABLE_VALUE_FOR_NUM_IPS);
+    if (argc - ENTRIES_LIST_START_ARG_INDEX != n_entries * IP_STRIDE) {
+        errx(EXIT_FAILURE,
+             "SAVE_IP: argv shape mismatch. N=%d, expected %d IP args, got %d.",
+             n_entries, n_entries * IP_STRIDE,
+             argc - ENTRIES_LIST_START_ARG_INDEX);
     }
+    validate_save_ip_entries(n_entries, argv);
+    *out_n_entries = n_entries;
 }
 
 /**
- * Check LOAD arguments.
- * - Legacy LOAD has no extra arguments and no zone map.
- * - Port-zone LOAD is checked by check_zone_load_args(), which builds the map.
- * - Write the op type, N, and map when the output pointers are non-NULL.
- * - A NULL map pointer drops the new map instead of leaking it.
- *
- * Args:
- *   @argc                 argument count.
- *   @argv                 CLI arguments.
- *   @out_op_type          detected sub-mode. May be NULL.
- *   @out_n_entries        declared N. 0 for legacy LOAD. May be NULL.
- *   @out_src_dst_zone_map zone map. NULL for legacy LOAD. Caller owns it.
+ * SAVE_ZONE CLI shape check. Writes num_entries.
  */
 static void
-check_load_mode_args(int argc, const char *const argv[],
-                     enum load_mode_op_type *out_op_type,
-                     int *out_n_entries,
-                     GHashTable **out_src_dst_zone_map)
+check_save_zone_cli_args(int argc, const char *const argv[], int *out_n_entries)
 {
-    int n_entries = 0;
-    GHashTable *src_dst_zone_map = NULL;
-    enum load_mode_op_type op_type =
-        detect_load_mode_op_type(argc, argv, &n_entries);
+    int n_entries;
 
-    if (op_type == LOAD_PORT_ZONE_OP) {
-        src_dst_zone_map = check_zone_load_args(n_entries, argv);
-    } else {
-        if (op_type != LOAD_IPS_OP) {
-            errx(EXIT_FAILURE, "Invalid load mode op_type: %d", op_type);
-        }
+    if (argc <= ENTRIES_LIST_START_ARG_INDEX) {
+        errx(EXIT_FAILURE,
+             "SAVE_ZONE: missing port-zone list. Expected "
+             "`conntrack_migrator 4 <helper_id> <N> "
+             "<port_uuid> <old_zone> ...`.");
     }
 
-    if (out_op_type != NULL) {
-        *out_op_type = op_type;
+    ensure_cli_arg_is_int_at_least(argv[NUM_ENTRIES_ARG_INDEX], &n_entries,
+                                   "num_entries",
+                                   MIN_ACCEPTABLE_VALUE_FOR_NUM_ENTRIES);
+    if (argc - ENTRIES_LIST_START_ARG_INDEX !=
+        n_entries * SAVE_PORT_ZONE_STRIDE) {
+        errx(EXIT_FAILURE,
+             "SAVE_ZONE: argv shape mismatch. N=%d, expected %d args, got %d.",
+             n_entries, n_entries * SAVE_PORT_ZONE_STRIDE,
+             argc - ENTRIES_LIST_START_ARG_INDEX);
     }
-    if (out_n_entries != NULL) {
-        *out_n_entries = n_entries;
+    validate_save_zone_entries(n_entries, argv);
+    *out_n_entries = n_entries;
+}
+
+/**
+ * LOAD_IP CLI shape check. No trailing list.
+ */
+static void
+check_load_ip_cli_args(int argc, int *out_n_entries)
+{
+    if (argc != HELPER_ID_ARG_INDEX + 1) {
+        errx(EXIT_FAILURE,
+             "LOAD_IP: expected `conntrack_migrator 1 <helper_id>` "
+             "(no trailing args).");
     }
-    if (out_src_dst_zone_map != NULL) {
-        *out_src_dst_zone_map = src_dst_zone_map;
-    } else if (src_dst_zone_map != NULL) {
-        /* Caller dropped ownership; don't leak. */
-        g_hash_table_destroy(src_dst_zone_map);
+    *out_n_entries = 0;
+}
+
+/**
+ * LOAD_ZONE CLI shape check. Builds zone map and writes num_entries.
+ */
+static void
+check_load_zone_cli_args(int argc, const char *const argv[],
+                         int *out_n_entries,
+                         GHashTable **out_src_dst_zone_map)
+{
+    int n_entries;
+
+    if (argc <= ENTRIES_LIST_START_ARG_INDEX) {
+        errx(EXIT_FAILURE,
+             "LOAD_ZONE: missing port-zone list. Expected "
+             "`conntrack_migrator 3 <helper_id> <N> "
+             "<port_uuid> <old_zone> <new_zone> ...`.");
     }
+
+    ensure_cli_arg_is_int_at_least(argv[NUM_ENTRIES_ARG_INDEX], &n_entries,
+                                   "LOAD_ZONE num_entries",
+                                   MIN_ACCEPTABLE_VALUE_FOR_NUM_ENTRIES);
+    if (argc - ENTRIES_LIST_START_ARG_INDEX !=
+        n_entries * LOAD_PORT_ZONE_STRIDE) {
+        errx(EXIT_FAILURE,
+             "LOAD_ZONE: argv shape mismatch. N=%d, expected %d args, got %d.",
+             n_entries, n_entries * LOAD_PORT_ZONE_STRIDE,
+             argc - ENTRIES_LIST_START_ARG_INDEX);
+    }
+
+    *out_src_dst_zone_map = validate_load_zone_entries(n_entries, argv);
+    *out_n_entries = n_entries;
 }
 
 /**
@@ -1185,9 +1066,8 @@ check_load_mode_args(int argc, const char *const argv[],
  * Checks performed:
  * 1. Minimum argc.
  * 2. DBUS_SYSTEM_BUS_ADDRESS env is set.
- * 3. Mode is valid (LOAD/SAVE).
- * 4. Per-mode argument shape and per-entry content (legacy IP form or
- *    new port-zone form, auto-detected from argv).
+ * 3. Mode is valid (LOAD_IP / SAVE_IP / LOAD_ZONE / SAVE_ZONE).
+ * 4. Per-mode argument shape and per-entry content.
  *
  * On success populates @out with the validated (mode, sub-op_type) pair.
  * On any failure errx() exits the process.
@@ -1218,16 +1098,27 @@ check_args(int argc, const char *const argv[], struct cli_mode_config *out)
                                    MIN_ACCEPTABLE_VALUE_FOR_MODE);
     check_mode(mode);
     out->mode = (enum op_mode) mode;
+    out->num_entries = 0;
+    out->src_dst_zone_map = NULL;
 
-    /* num_entries is populated by the mode-specific dispatcher, which
-     * in turn picks it up from detect_*_mode_op_type's existing parse -
-     * no second call to ensure_cli_arg_is_int_at_least on argv[3]. */
-    if (mode == SAVE_MODE) {
-        check_save_mode_args(argc, argv, &out->save_op_type,
-                             &out->num_entries);
-    } else {
-        check_load_mode_args(argc, argv, &out->load_op_type,
-                             &out->num_entries, &out->src_dst_zone_map);
+    switch (out->mode) {
+    case LOAD_IP_MODE:
+        out->load_op_type = LOAD_IPS_OP;
+        check_load_ip_cli_args(argc, &out->num_entries);
+        break;
+    case SAVE_IP_MODE:
+        out->save_op_type = SAVE_IPS_OP;
+        check_save_ip_cli_args(argc, argv, &out->num_entries);
+        break;
+    case LOAD_ZONE_MODE:
+        out->load_op_type = LOAD_PORT_ZONE_OP;
+        check_load_zone_cli_args(argc, argv, &out->num_entries,
+                             &out->src_dst_zone_map);
+        break;
+    case SAVE_ZONE_MODE:
+        out->save_op_type = SAVE_PORT_ZONE_OP;
+        check_save_zone_cli_args(argc, argv, &out->num_entries);
+        break;
     }
 }
 
@@ -1260,11 +1151,7 @@ main(int argc, char *argv[])
     int child_pid;
     struct cli_mode_config cli = {0};
 
-    /* Validate CLI args + decide IP-vs-zone sub-op_type before any forks.
-     * fork() preserves the parent's address space (copy-on-write of
-     * the entire AS, including this stack frame), so `cli` is still
-     * readable in the grandchild and is passed directly to dmain()
-     * rather than being re-parsed there. */
+    // Perform prechecks on the arguments
     check_args(argc, (const char *const *)argv, &cli);
 
     // Fork child

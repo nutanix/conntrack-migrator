@@ -78,7 +78,7 @@ complete_on_load(VMState1 *object, GDBusMethodInvocation *invocation)
  *
  * Args:
  *   @ct          pointer to the freshly-unmarshalled nf_conntrack object.
- *   @load_config LOAD-mode config. NULL is treated as legacy pass-through.
+ *   @load_config LOAD-mode config. NULL is treated as IP based pass-through.
  *
  * Returns:
  *   true  -> proceed with this entry (rewrite applied or pass-through).
@@ -254,7 +254,7 @@ on_load(VMState1 *object, GDBusMethodInvocation *invocation,
         payload += bytes_read;
         total_bytes_read += bytes_read;
 
-        // Apply the LOAD-time zone rewrite (no-op in legacy mode). Entries
+        // Apply the LOAD-time zone rewrite (no-op in IP mode). Entries
         // whose source zone isn't in src_dst_zone_map are dropped here so
         // they never reach the batch builder.
         if (!apply_zone_rewrite(ct, targs->load_config, &unmapped)) {
@@ -422,7 +422,7 @@ fail_on_clear(GDBusMethodInvocation *invocation, const char *message)
  *
  * Payload shape, in both modes, is "as" (array of strings). The
  * interpretation depends on the helper's active SAVE sub-mode, which
- * is fixed at start-up in start_in_save_mode and recorded on
+ * is fixed at start-up in start_in_save_ip/zone_mode and recorded on
  * ct_del_args.op_type (an extern global declared in ct_delete_args.h):
  *
  *   - IP mode  (SAVE_IPS_OP)        : each string is an IPv4 address
@@ -759,7 +759,7 @@ dbus_server_init(void *data)
     struct dbus_targs *targs = data;
 
     // If we are operating in save mode, connect to netlink for CT programming
-    if (targs->mode == LOAD_MODE) {
+    if (is_load_mode(targs->mode)) {
         int ret = connect_to_netlink_conntrack();
 
         // we are not taking any action if there is any error in case of

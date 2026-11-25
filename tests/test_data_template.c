@@ -52,13 +52,13 @@ START_TEST(test_data_template_new)
     struct data_template *tmpl;
     int i;
 
-    /* IP mode advertises only the legacy schema. */
+    /* IP mode advertises only the v1.0 schema. */
     tmpl = data_template_new(SAVE_IPS_OP);
     ck_assert(tmpl != NULL);
-    ck_assert(tmpl->num_bits == CT_ATTR_LEGACY_NUM_BITS);
-    ck_assert(tmpl->payload_size == CT_ATTR_LEGACY_NUM_BITS * UINT8_T_SIZE);
+    ck_assert(tmpl->num_bits == CT_ATTR_V1_NUM_BITS);
+    ck_assert(tmpl->payload_size == CT_ATTR_V1_NUM_BITS * UINT8_T_SIZE);
     ck_assert(tmpl->payload != NULL);
-    for (i = CT_ATTR_MIN; i < CT_ATTR_LEGACY_NUM_BITS; i++) {
+    for (i = CT_ATTR_MIN; i < CT_ATTR_V1_NUM_BITS; i++) {
         ck_assert(tmpl->payload[i] == ct_entry_attr_to_size[i]);
     }
     data_template_destroy(tmpl);

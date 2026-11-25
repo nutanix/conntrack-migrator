@@ -328,9 +328,9 @@ START_TEST(test_destroy_save_mode_config_null)
 }
 END_TEST
 
-START_TEST(test_create_load_mode_config_for_legacy_mode)
+START_TEST(test_create_load_mode_config_for_ip_mode)
 {
-    struct load_mode_config *cfg = create_load_mode_config_for_legacy_mode();
+    struct load_mode_config *cfg = create_load_mode_config_for_ip_mode();
 
     ck_assert(cfg != NULL);
     ck_assert_int_eq(cfg->op_type, LOAD_IPS_OP);
@@ -425,7 +425,7 @@ Suite *common_suite(void)
     tcase_add_test(tc_core, test_destroy_save_mode_config_null);
 
     /* load_mode_config lifecycle */
-    tcase_add_test(tc_core, test_create_load_mode_config_for_legacy_mode);
+    tcase_add_test(tc_core, test_create_load_mode_config_for_ip_mode);
     tcase_add_test(tc_core, test_create_load_mode_config_for_port_zone_mode);
     tcase_add_exit_test(tc_core,
                   test_create_load_mode_config_for_port_zone_mode_null_exits, 1);

@@ -41,7 +41,7 @@
 #define CT_LABEL_NUM_WORDS 4
 
 /* v1.0 wire schema size (slots 0..20). IP mode emits only this prefix. */
-#define CT_ATTR_LEGACY_NUM_BITS 21
+#define CT_ATTR_V1_NUM_BITS 21
 
 // Number of bits per byte
 #define BITS_PER_BYTE 8
@@ -93,7 +93,7 @@ enum conntrack_entry_attribute {
  * Append new attributes after slot 24 and bump CT_ATTR_MAX on purpose.
  */
 
-/* Legacy v1.0 wire slots. */
+/* v1.0 wire slots (IP-mode schema size). */
 static_assert(CT_ATTR_L3_SRC_V4            ==  0, "v1.0 wire slot 0 pinned");
 static_assert(CT_ATTR_L3_DST_V4            ==  1, "v1.0 wire slot 1 pinned");
 static_assert(CT_ATTR_L3_PROTONUM          ==  2, "v1.0 wire slot 2 pinned");
@@ -124,7 +124,7 @@ static_assert(CT_ATTR_L4_DST_PORT_REPL     == 24, "zone wire slot 24 pinned");
 
 /* Macro pins -- catch the cases the per-slot pins can't: drifting
  * the macro value, or appending a new attribute past slot 24. */
-static_assert(CT_ATTR_LEGACY_NUM_BITS == 21,
+static_assert(CT_ATTR_V1_NUM_BITS == 21,
                "v1.0 wire schema is locked at 21 attrs");
 static_assert(CT_ATTR_MAX == 25,
                "current schema rev pinned; bump intentionally");

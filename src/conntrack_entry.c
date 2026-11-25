@@ -385,7 +385,7 @@ err:
  *   @bm pointer to the first bitmap.
  *   @ct pointer to the netlink conntrack entry.
  *   @op_type active SAVE sub-mode; zone-only slots are skipped in IP mode
- *         to preserve the legacy wire format.
+ *         to preserve the IP based wire format.
  */
 static void
 apply_or_operation(uint32_t *res_bm, uint32_t *bm, const struct nf_conntrack *ct,

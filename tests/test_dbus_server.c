@@ -409,7 +409,7 @@ START_TEST(test_request_quit_stops_dbus_thread)
     bool stop_flag = false;
     struct dbus_targs *args;
 
-    args = start_dbus_targs("helper_test_quit", SAVE_MODE, &stop_flag);
+    args = start_dbus_targs("helper_test_quit", SAVE_IP_MODE, &stop_flag);
     dbus_server_request_quit(args);
     pthread_join(args->tid, NULL);
 
@@ -435,7 +435,7 @@ START_TEST(test_src_save_pass_clear_fail)
     client = create_client(address);
 
     // start the dbus server in a diff thread
-    tid = create_dbus_thread(helper_id, SAVE_MODE, &stop_flag);
+    tid = create_dbus_thread(helper_id, SAVE_IP_MODE, &stop_flag);
     sleep(2); // sleep for 2 secs to get the server active.
 
     // call save
@@ -478,7 +478,7 @@ START_TEST(test_src_save_fail_clear_fail)
     client = create_client(address);
 
     // start the dbus server in a diff thread
-    pthread_t tid = create_dbus_thread(helper_id, SAVE_MODE, &stop_flag);
+    pthread_t tid = create_dbus_thread(helper_id, SAVE_IP_MODE, &stop_flag);
     sleep(2); // sleep for 2 secs to get the server active.
 
     proxy = get_dbus_vmstate_proxy(client);
@@ -520,7 +520,7 @@ START_TEST(test_src_save_fail_clear_pass)
     client = create_client(address);
 
     // start the dbus server in a diff thread
-    pthread_t tid = create_dbus_thread(helper_id, SAVE_MODE, &stop_flag);
+    pthread_t tid = create_dbus_thread(helper_id, SAVE_IP_MODE, &stop_flag);
     sleep(2); // sleep for 2 secs to get the server active.
 
     proxy = get_dbus_vmstate_proxy(client);
@@ -561,7 +561,7 @@ START_TEST(test_src_save_pass_clear_pass)
     client = create_client(address);
 
     // start the dbus server in a diff thread
-    pthread_t tid = create_dbus_thread(helper_id, SAVE_MODE, &stop_flag);
+    pthread_t tid = create_dbus_thread(helper_id, SAVE_IP_MODE, &stop_flag);
     sleep(2); // sleep for 2 secs to get the server active.
 
     // call save
@@ -607,7 +607,7 @@ START_TEST(test_dst_load_payload_zero)
 
     fail_netlink = false;
     // start the dbus server in a diff thread
-    pthread_t tid = create_dbus_thread(helper_id, LOAD_MODE, &stop_flag);
+    pthread_t tid = create_dbus_thread(helper_id, LOAD_IP_MODE, &stop_flag);
     sleep(2); // sleep for 2 secs to get the server active.
 
     // call load
@@ -633,7 +633,7 @@ START_TEST(test_dst_load_netlink_fail)
 
     fail_netlink = true;
     // start the dbus server in a diff thread
-    pthread_t tid = create_dbus_thread(helper_id, LOAD_MODE, &stop_flag);
+    pthread_t tid = create_dbus_thread(helper_id, LOAD_IP_MODE, &stop_flag);
     sleep(2); // sleep for 2 secs to get the server active.
 
     // call load
@@ -659,7 +659,7 @@ START_TEST(test_dst_load_pass)
     fail_netlink = false;
 
     // start the dbus server in a diff thread
-    pthread_t tid = create_dbus_thread(helper_id, LOAD_MODE, &stop_flag);
+    pthread_t tid = create_dbus_thread(helper_id, LOAD_IP_MODE, &stop_flag);
     sleep(2); // sleep for 2 secs to get the server active.
 
     // call load
@@ -684,7 +684,7 @@ START_TEST(test_src_save_zone_pass)
     client = create_client(address);
 
     next_save_op_type = SAVE_PORT_ZONE_OP;   // configure zone-mode SAVE
-    pthread_t tid = create_dbus_thread(helper_id, SAVE_MODE, &stop_flag);
+    pthread_t tid = create_dbus_thread(helper_id, SAVE_ZONE_MODE, &stop_flag);
     next_save_op_type = SAVE_IPS_OP;          // restore default for other tests
     sleep(2);
 
@@ -695,14 +695,16 @@ START_TEST(test_src_save_zone_pass)
     ck_assert(ret->data != NULL);
     ck_assert(last_save_op_type == SAVE_PORT_ZONE_OP); // on_save threaded zone mode
 
-    // drive an IP-mode clear so the server loop quits and we can join
-    ct_del_args.op_type = SAVE_IPS_OP;
+    // Drive a zone-mode Clear so the server loop quits and we can join.
+    ct_del_args.op_type = SAVE_PORT_ZONE_OP;
     proxy = get_lmct_mgmt_proxy(client);
-    GStrv ips = g_new(char *, 2);
-    ips[0] = g_strdup("1.2.3.4");
-    ips[1] = NULL;
+    GStrv pz = g_new(char *, 3);
+    pz[0] = g_strdup("port-uuid-1");
+    pz[1] = g_strdup("5");
+    pz[2] = NULL;
     fail_clear = false;
-    call_clear_for_test(proxy, ips, true);
+    call_clear_for_test(proxy, pz, true);
+    ct_del_args.op_type = SAVE_IPS_OP;  // restore default for other tests
 
     pthread_join(tid, NULL);
 }
@@ -717,7 +719,7 @@ START_TEST(test_src_clear_zone_pass)
     GDBusProxy *proxy;
 
     client = create_client(address);
-    pthread_t tid = create_dbus_thread(helper_id, SAVE_MODE, &stop_flag);
+    pthread_t tid = create_dbus_thread(helper_id, SAVE_ZONE_MODE, &stop_flag);
     sleep(2);
 
     ct_del_args.op_type = SAVE_PORT_ZONE_OP;   // select zone clear path
@@ -749,7 +751,7 @@ START_TEST(test_src_clear_zone_fail)
     GDBusProxy *proxy;
 
     client = create_client(address);
-    pthread_t tid = create_dbus_thread(helper_id, SAVE_MODE, &stop_flag);
+    pthread_t tid = create_dbus_thread(helper_id, SAVE_ZONE_MODE, &stop_flag);
     sleep(2);
 
     ct_del_args.op_type = SAVE_PORT_ZONE_OP;
@@ -793,7 +795,7 @@ START_TEST(test_dst_load_zone_pass)
     client = create_client(address);
     fail_netlink = false;
     next_load_config = &zone_cfg;
-    pthread_t tid = create_dbus_thread(helper_id, LOAD_MODE, &stop_flag);
+    pthread_t tid = create_dbus_thread(helper_id, LOAD_ZONE_MODE, &stop_flag);
     next_load_config = NULL;
     sleep(2);
 
@@ -833,7 +835,7 @@ START_TEST(test_dst_load_zone_drop)
     client = create_client(address);
     fail_netlink = false;
     next_load_config = &zone_cfg;
-    pthread_t tid = create_dbus_thread(helper_id, LOAD_MODE, &stop_flag);
+    pthread_t tid = create_dbus_thread(helper_id, LOAD_ZONE_MODE, &stop_flag);
     next_load_config = NULL;
     sleep(2);
 

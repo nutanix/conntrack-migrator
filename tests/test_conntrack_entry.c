@@ -150,7 +150,7 @@ START_TEST(test_conntrack_entry_from_nf_conntrack_without_label_tcp)
     nfct_set_attr_u16(ct, ATTR_REPL_PORT_SRC, repl_src_port);
     nfct_set_attr_u16(ct, ATTR_REPL_PORT_DST, repl_dst_port);
 
-    /* IP mode: legacy slots present; zone-only reply slots are skipped to
+    /* IP mode: v1.0 slots present; zone-only reply slots are skipped to
      * keep the payload byte-identical to the ip-mode wire format. */
     entry = conntrack_entry_from_nf_conntrack(ct, SAVE_IPS_OP);
     ck_assert(entry != NULL);
@@ -171,7 +171,7 @@ START_TEST(test_conntrack_entry_from_nf_conntrack_without_label_tcp)
     ck_assert(is_set_in_bitmap(entry->bitmap, CT_ATTR_L4_DST_PORT_REPL) == 0);
     conntrack_entry_destroy(entry);
 
-    /* Zone mode: same legacy slots PLUS the NAT'd reply slots. */
+    /* Zone mode: same v1.0 slots PLUS the NAT'd reply slots. */
     entry = conntrack_entry_from_nf_conntrack(ct, SAVE_PORT_ZONE_OP);
     ck_assert(entry != NULL);
 

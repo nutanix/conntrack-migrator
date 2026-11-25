@@ -156,7 +156,7 @@ is_zone_in_hashtable(uint16_t zone, GHashTable *ht)
  *  - source and destination IPv4 addresses are set.
  *
  * IP mode (SAVE_IPS_OP):
- *  - Zone information is not present (legacy paranoid check kept verbatim).
+ *  - Zone information is not present.
  *
  * Zone mode (SAVE_PORT_ZONE_OP):
  *  - ATTR_ZONE is set, so the dispatcher has a key to filter on.
@@ -982,7 +982,7 @@ finish:
  *
  * The following procedure is performed for conntrack entry cleanup:
  * 1. Delete thread is started during initialisation phase of the binary
- *    (in both IP and zone sub-modes; see start_in_save_mode).
+ *    (in both IP and zone sub-modes; see start_in_save_ip/zone_mode).
  * 2. The migrated set (ips_to_migrate / zones_to_migrate) is pinned on
  *    ct_del_args before this thread is created.
  * 3. The thread waits on the clear_called condition. dbus-server on

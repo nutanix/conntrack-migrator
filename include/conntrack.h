@@ -36,7 +36,7 @@ struct ct_events_targs {
     bool is_src; // Flag indicating whether the args are for src based events
 
     /* Set by the events thread after mnl_socket_bind returns.
-     * start_in_save_mode waits on ready before the initial dump. */
+     * SAVE start waits on ready before the initial dump. */
     pthread_mutex_t ready_mu;
     pthread_cond_t ready_cv;
     bool ready;
