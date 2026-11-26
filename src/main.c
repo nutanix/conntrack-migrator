@@ -969,7 +969,7 @@ check_save_ip_cli_args(int argc, const char *const argv[], int *out_n_entries)
         return;
     }
 
-    if (argc <= ENTRIES_LIST_START_ARG_INDEX) {
+    if (argc < ENTRIES_LIST_START_ARG_INDEX) {
         errx(EXIT_FAILURE,
              "SAVE_IP: missing IP list. Expected "
              "`conntrack_migrator 2 <helper_id> <num_ips> <ip1> <ip2> ...`.");
