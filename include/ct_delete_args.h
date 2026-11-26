@@ -21,32 +21,15 @@
 
 /**
  * Represents the arguments to be passed to the thread responsible
- * for cleaning up the conntrack entries in source hypervisor upon
+ * for cleanining up the conntrack entries in source hypervisor upon
  * successful migration.
- *
- * Real C tagged union over the active SAVE mode:
- *   mode == SAVE_IP_MODE   -> ips_migrated / ips_on_host valid.
- *   mode == SAVE_ZONE_MODE -> zones_migrated / zones_on_host valid.
- * (the two pairs overlay the same memory; only the active arm is set.)
- *
- * Ownership:
- *   - ips_migrated / zones_migrated are aliases into save_mode_config and
- *     must not be freed by the delete thread.
- *   - ips_on_host / zones_on_host are built by on_clear and consumed by
- *     the delete thread; they are released alongside process exit since
- *     the daemon is short-lived.
  */
 struct ct_delete_args {
     pthread_t tid;                   // Represents the thread ID
     enum op_mode mode;               // Active SAVE mode; selects which arm
                                      // of the union below is valid.
 
-    /* Active mode state. Anonymous outer union forces mutual
-     * exclusion (a SAVE mode is either IP-list-driven or port-zone-
-     * driven, never both), but the inner structs are anonymous so
-     * field access stays flat:
-     *   ct_del_args.ips_migrated, ct_del_args.zones_on_host, etc.
-     */
+    /* mode selects the valid arm of this union. */
     union {
         /* mode == SAVE_IP_MODE */
         struct {

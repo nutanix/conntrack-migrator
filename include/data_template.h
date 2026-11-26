@@ -29,14 +29,8 @@ struct data_template {
     uint32_t payload_size; // size of payload array
 };
 
-/**
- * Allocate a data_template for @mode.
- * - SAVE_IP_MODE uses CT_ATTR_V1_NUM_BITS (21), matching the v1.0 SAVE payload.
- * - SAVE_ZONE_MODE uses CT_ATTR_MAX, including the NAT reply slots.
- * - Caller frees the result with data_template_destroy().
- *
- * @mode SAVE mode (SAVE_IP_MODE or SAVE_ZONE_MODE).
- */
+/* Schema size depends on the SAVE mode;
+SAVE_ZONE_MODE have REPL attributes for NAT support. */
 struct data_template *
 data_template_new(enum op_mode);
 
