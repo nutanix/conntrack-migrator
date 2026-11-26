@@ -142,12 +142,6 @@ create_hashtable_from_ip_list(const char *const ip_list[], int num_ips)
  * Validates that @s is a port-prefixed UUID string of the form
  * "port_<canonical 8-4-4-4-12 hex UUID>" (total length 41).
  *
- * The "port_" prefix is the wire form supplied by libvirt and is part
- * of the value; this validator rejects bare UUIDs without the prefix.
- * The UUID body itself is parsed by libuuid's uuid_parse(), which
- * enforces canonical 8-4-4-4-12 hex form (case-insensitive) - the
- * de-facto standard parser on the platform.
- *
  * Args:
  *   @s nul-terminated candidate string. May be NULL.
  *
@@ -170,10 +164,7 @@ is_valid_uuid_string(const char *s)
 
 /**
  * Strict parser for a CT zone: must be a complete decimal uint16 with no
- * trailing junk, no whitespace, no overflow.
- *
- * Uses the standard out-parameter pattern: @out is only written on success.
- * On failure the caller's storage is left untouched.
+ * trailing junk, no whitespace, no overflow and out is filled with parsed zone.
  *
  * Args:
  *   @s   nul-terminated decimal string.
@@ -230,9 +221,7 @@ ensure_cli_arg_is_int_at_least(const char *arg_value, int *out_value,
     }
 
     /* Base 10: lock the grammar to decimal so "010" is ten, not octal
-     * eight (which strtol would do with base 0). Value range is
-     * checked separately below; the base only affects how digits are
-     * read, not how big the result can be. */
+     * eight (which strtol would do with base 0). */
     errno = 0;
     v = strtol(arg_value, &end, 10);
 
@@ -252,14 +241,6 @@ ensure_cli_arg_is_int_at_least(const char *arg_value, int *out_value,
 
 /**
  * Builds the zones_to_migrate hashtable from a parsed-CLI zone array.
- *
- * Inputs are already arity- and content-validated by validate_save_zone_entries
- * (in main.c) before this is called, so a parse failure here is treated
- * as a defensive bug-in-caller and the partial table is torn down.
- *
- * Ownership: the returned table is caller-owned. Keys are inlined zone
- * values (no destroyers attached); value slots are unused (kept as 1)
- * to mirror create_hashtable_from_ip_list.
  *
  * Args:
  *   @zones     array of nul-terminated decimal zone strings (length n)
@@ -305,17 +286,8 @@ create_hashtable_from_zone_list(const char *const zones[], int n_entries)
 }
 
 /**
- * Builds a uint16-keyed hashtable from a strv of paired
+ * Builds a hashtable zones_on_host from a strv of paired
  * [port_uuid_0, zone_0, port_uuid_1, zone_1, ...] elements.
- *
- * See declaration in common.h for the full contract. Caller owns the
- * returned table. Keys are inlined pointer values (no destroyers
- * attached); value slots are unused (kept as 1) to mirror
- * create_hashtable_from_ip_list.
- *
- * The port_uuid half of each pair is parsed for well-formedness so a
- * garbled payload is rejected up front, but is otherwise discarded:
- * the zone-mode delete path only filters on CT zone.
  *
  * Args:
  *   @port_zone_strv flat strv of alternating port_uuid / decimal-zone
@@ -466,8 +438,6 @@ destroy_save_mode_config(struct save_mode_config *save_config)
         return;
     }
 
-    /* The two pointers overlay the same memory now, so checking both
-     * blindly would double-free the active arm. Dispatch on @mode. */
     switch (save_config->mode) {
     case SAVE_IP_MODE:
         if (save_config->ips_to_migrate != NULL) {
@@ -511,12 +481,6 @@ create_load_mode_config_for_ip_mode(void)
 /**
  * Allocates a load_mode_config bundle that wraps a pre-built
  * (old_zone -> new_zone) src-to-dst zone map hashtable.
- *
- * Mirrors create_save_mode_config_for_port_zone_mode() on the SAVE side:
- * argv walking lives in main.c (validate_load_zone_entries, which validates
- * and builds the src-to-dst zone map in one pass during pre-fork CLI
- * checking), and this function is a pure wrapper that takes ownership
- * of the map.
  *
  * Args:
  *   @src_dst_zone_map  hashtable built by validate_load_zone_entries(). Must

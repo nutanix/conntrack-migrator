@@ -57,8 +57,6 @@ typedef int (*dump_cb)(enum nf_conntrack_msg_type type,
 struct delete_ct_dump_cb_args {
     enum op_mode mode; // selects which arm of the union below is valid
 
-    /* Active sub-mode state, mirroring struct ct_delete_args. Anonymous
-     * inner structs keep field access flat (cb_args->ips_migrated etc.). */
     union {
         /* mode == SAVE_IP_MODE */
         struct {
@@ -133,8 +131,6 @@ ct_get_migration_zone(const struct nf_conntrack *ct, uint16_t *out)
 
 /**
  * Checks if a CT zone is present in the hashtable.
- *
- * Mirrors is_src_or_dst_in_hashtable() for zone-keyed hashtables.
  *
  * Args:
  *   @zone CT zone to look up.
@@ -957,11 +953,7 @@ _delete_ct_entries(struct nfct_handle *handle, struct ct_delete_args *args)
     ct_store = g_hash_table_new_full(g_direct_hash, g_direct_equal,
                                      NULL, ct_destroy_g_wrapper);
 
-    /* Take conntrack dump to get the entries to be deleted. Both
-     * structs now use a tagged union for the per-mode pointers, so
-     * we can only touch the arm selected by @mode. Copying both arms
-     * would (a) silently overwrite the active arm with NULLs from the
-     * inactive arm via the union overlap and (b) lie about ownership. */
+    // Take conntrack dump to get the entries to be deleted.
     cb_args.mode  = args->mode;
     cb_args.ct_store = ct_store;
     switch (args->mode) {
