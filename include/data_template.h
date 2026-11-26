@@ -30,15 +30,15 @@ struct data_template {
 };
 
 /**
- * Allocate a data_template for @op_type.
- * - SAVE_IPS_OP uses CT_ATTR_V1_NUM_BITS (21), matching the v1.0 SAVE payload.
- * - SAVE_PORT_ZONE_OP uses CT_ATTR_MAX, including the NAT reply slots.
+ * Allocate a data_template for @mode.
+ * - SAVE_IP_MODE uses CT_ATTR_V1_NUM_BITS (21), matching the v1.0 SAVE payload.
+ * - SAVE_ZONE_MODE uses CT_ATTR_MAX, including the NAT reply slots.
  * - Caller frees the result with data_template_destroy().
  *
- * @op_type SAVE sub-mode.
+ * @mode SAVE mode (SAVE_IP_MODE or SAVE_ZONE_MODE).
  */
 struct data_template *
-data_template_new(enum save_mode_op_type);
+data_template_new(enum op_mode);
 
 void
 data_template_destroy(struct data_template *);

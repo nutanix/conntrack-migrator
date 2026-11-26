@@ -68,13 +68,10 @@ complete_on_load(VMState1 *object, GDBusMethodInvocation *invocation)
  *
  * For each unmarshalled CT entry, looks up its CT zone in the
  * (old_zone -> new_zone) map and overwrites ATTR_ZONE in place. Entries
- * whose old_zone is not in the map are dropped: the source migrated a
- * zone that the destination wasn't told about, which is a control-plane
- * mismatch we'd rather log than silently land in the wrong zone.
+ * whose old_zone is not in the map are dropped.
  *
  * Note: only ATTR_ZONE is on the wire (see ct_entry_attr_to_nf_attr in
- * conntrack_entry.c); the kernel populates orig/repl-zone from this
- * single value when it inserts the entry.
+ * conntrack_entry.c).
  *
  * Args:
  *   @ct          pointer to the freshly-unmarshalled nf_conntrack object.
@@ -97,19 +94,25 @@ apply_zone_rewrite(struct nf_conntrack *ct,
         return false;
     }
 
-    if (load_config == NULL || load_config->op_type == LOAD_IPS_OP) {
+    if (load_config == NULL) {
         return true;
     }
 
-    if (load_config->op_type != LOAD_PORT_ZONE_OP ||
-        load_config->src_dst_zone_map == NULL) {
-        LOG(ERROR, "%s: zone-mode LOAD has no src_dst_zone_map", __func__);
+    switch (load_config->mode) {
+    case LOAD_IP_MODE:
+        return true;
+    case LOAD_ZONE_MODE:
+        if (load_config->src_dst_zone_map == NULL) {
+            LOG(ERROR, "%s: zone-mode LOAD has no src_dst_zone_map", __func__);
+            return false;
+        }
+        break;
+    default:
+        LOG(ERROR, "%s: unexpected mode on LOAD path", __func__);
         return false;
     }
 
-    /* Zone-mode LOAD: every entry must carry a CT zone. SAVE-side
-     * validate_ct_entry (Step 2) enforces this, but defend anyway so we
-     * never silently land an unzoned entry in the kernel's default zone. */
+    // Zone-mode LOAD: every entry must carry a CT zone.
     if (nfct_attr_is_set(ct, ATTR_ZONE) <= 0) {
         LOG(WARNING, "%s: zone-mode LOAD received entry with no ATTR_ZONE; "
             "dropping.", __func__);
@@ -119,9 +122,7 @@ apply_zone_rewrite(struct nf_conntrack *ct,
     old_zone = nfct_get_attr_u16(ct, ATTR_ZONE);
 
     /* _extended distinguishes "key not in map" from "key maps to value
-     * whose GUINT_TO_POINTER is NULL". The latter is a legitimate remap
-     * to zone 0; plain g_hash_table_lookup conflates the two and would
-     * silently drop a valid old_zone -> 0 mapping. */
+     * whose GUINT_TO_POINTER is NULL". */
     if (!g_hash_table_lookup_extended(load_config->src_dst_zone_map,
                                       GUINT_TO_POINTER((guint) old_zone),
                                       NULL, &val)) {
@@ -254,9 +255,7 @@ on_load(VMState1 *object, GDBusMethodInvocation *invocation,
         payload += bytes_read;
         total_bytes_read += bytes_read;
 
-        // Apply the LOAD-time zone rewrite (no-op in IP mode). Entries
-        // whose source zone isn't in src_dst_zone_map are dropped here so
-        // they never reach the batch builder.
+        // Apply the LOAD-time zone rewrite.
         if (!apply_zone_rewrite(ct, targs->load_config, &unmapped)) {
             label = NULL;
             continue;
@@ -264,8 +263,8 @@ on_load(VMState1 *object, GDBusMethodInvocation *invocation,
 
         curr_batch_offset = mnl_nlmsg_batch_current(batch);
 
-        // Do the programming here. If the build failed the partial header
-        // is left in place at curr_batch_offset; skip mnl_nlmsg_batch_next
+        // If the build failed the partial header
+        // the next iteration reuses the same curr_batch_offset
         // so the next iteration overwrites it.
         if (append_ct_to_batch(curr_batch_offset, ct, label, seq++) < 0) {
             label = NULL;
@@ -341,7 +340,7 @@ on_save(VMState1 *object, GDBusMethodInvocation *invocation, gpointer user_data)
     // gracefully exit.
     *(targs->stop_flag) = true;
 
-    data_tmpl = data_template_new(targs->save_op_type);
+    data_tmpl = data_template_new(targs->mode);
 
     buf = marshal(conn_store, data_tmpl, &data_size);
     if (buf == NULL) {
@@ -386,59 +385,22 @@ complete_on_clear(LmctMgmt *object, GDBusMethodInvocation *invocation)
 }
 
 /**
- * Reject a Clear RPC.
- * - Wakes the delete thread and sets clear_failed so it skips the dump.
- * - Returns a D-Bus error to the client.
- * - Quits the dbus loop.
- *
- * Args:
- *   @invocation invocation to fail.
- *   @message    error text sent to the client.
- *
- * Returns:
- *   TRUE.
- */
-static gboolean
-fail_on_clear(GDBusMethodInvocation *invocation, const char *message)
-{
-    pthread_mutex_lock(&ct_del_args.mutex);
-    ct_del_args.clear_failed = true;
-    ct_del_args.clear_called = true;
-    pthread_cond_signal(&ct_del_args.clear_called_cond);
-    pthread_mutex_unlock(&ct_del_args.mutex);
-
-    g_dbus_method_invocation_return_error(
-        invocation, G_DBUS_ERROR, G_DBUS_ERROR_INVALID_ARGS,
-        "%s", message);
-    g_main_loop_quit(loop);
-    return TRUE;
-}
-
-/**
  * RPC endpoint for Clear message.
  *
- * Called at the source host at the end of a successful migration to
- * remove the CT entries of the VM that has been migrated.
+ * This function is called at the source host. At the end of a successful
+ * migration, we want to remove the CT entries of the VM that has been
+ * migrated from the host. The list of entries that were migrated is already
+ * available when the helper starts. The Clear call provides the entries that
+ * are still present on this host.
  *
- * Payload shape, in both modes, is "as" (array of strings). The
- * interpretation depends on the helper's active SAVE sub-mode, which
- * is fixed at start-up in start_in_save_ip/zone_mode and recorded on
- * ct_del_args.op_type (an extern global declared in ct_delete_args.h):
- *
- *   - IP mode  (SAVE_IPS_OP)        : each string is an IPv4 address
- *                                     currently present on this host.
- *   - Zone mode (SAVE_PORT_ZONE_OP) : a flat strv of paired entries
- *                                     [port_uuid_0, zone_0,
- *                                      port_uuid_1, zone_1, ...] where
- *                                        each zone is a decimal CT zone
- *                                        currently owned by the named
- *                                        port still on this host. Length
- *                                        must be even; the helper only
- *                                        retains the zone half.
- *
- * On success the parsed set is published to ct_del_args under the lock,
- * the clear_called condition is signalled, and the delete thread wakes
- * up to do the actual NFCT_Q_DESTROY work.
+ * MODE:
+ * - SAVE_IP_MODE: the Clear payload contains IPv4 addresses.
+ * - SAVE_ZONE_MODE: it contains port UUID and CT-zone pairs: [port_uuid_0, zone_0, port_uuid_1, zone_1, ...].
+ *  
+ * The payload is parsedinto the corresponding on-host set and published 
+ * to ct_del_args under the lock.
+ * The valid Clear path then signals the conntrack delete thread
+ * to remove the migrated entries that are no longer present on this host.
  *
  * NOTE: the reason for performing this operation asynchronously is that
  * migrate task should not be held up just for the cleanup. And also since
@@ -461,79 +423,85 @@ static gboolean
 on_clear(LmctMgmt *object, GDBusMethodInvocation *invocation,
         const gchar *arg_data, gpointer user_data)
 {
-    LOG(INFO, "%s: Clear start (op_type=%s)", __func__,
-        convert_save_mode_op_type_to_string(ct_del_args.op_type));
+    LOG(INFO, "%s: Clear start (mode=%s)", __func__,
+        convert_op_mode_to_string(ct_del_args.mode));
     GVariant *args, *var;
     gsize num_entries = 0;
     char **payload;
     GHashTable *ips_on_host   = NULL;
     GHashTable *zones_on_host = NULL;
-    bool parse_ok;
+    bool parse_ok = false;
 
     args = g_dbus_method_invocation_get_parameters(invocation);
     var = g_variant_get_child_value(args, 0);
     payload = g_variant_dup_strv(var, &num_entries);
     g_variant_unref(var);
 
-    /* Both downstream parsers take an int. g_variant_dup_strv reports a
-     * gsize, so guard against a (theoretical) D-Bus payload that would
-     * silently narrow to a negative or truncated int on the call below.
-     * In practice num_entries is tiny, but failing fast at the IPC
-     * boundary is cheaper than reasoning about it later. */
     if (num_entries > INT_MAX) {
         LOG(ERROR, "%s: clear payload too large for int (%zu entries)",
             __func__, num_entries);
         g_strfreev(payload);
-        return fail_on_clear(invocation, "clear payload too large");
+        return complete_on_clear(object, invocation);
     }
 
-    /* Zone-mode clear payload is paired (port_uuid, zone). Catch a
-     * malformed odd-length strv up front so the parser doesn't have to
-     * own this protocol-level invariant on its own. */
-    if (ct_del_args.op_type == SAVE_PORT_ZONE_OP &&
+    if (ct_del_args.mode == SAVE_ZONE_MODE &&
         (num_entries % 2) != 0) {
         LOG(ERROR, "%s: zone-mode clear payload must be paired "
             "(port_uuid, zone); got odd length %zu",
             __func__, num_entries);
         g_strfreev(payload);
-        return fail_on_clear(invocation,
-                             "zone-mode clear payload must be paired");
+        return complete_on_clear(object, invocation);
     }
 
-    if (ct_del_args.op_type == SAVE_IPS_OP) {
+    switch (ct_del_args.mode) {
+    case SAVE_IP_MODE:
         ips_on_host = create_hashtable_from_ip_list(
                           (const char **)payload, (int) num_entries);
         parse_ok = (ips_on_host != NULL);
-    } else {   /* SAVE_PORT_ZONE_OP */
+        break;
+    case SAVE_ZONE_MODE:
         zones_on_host = create_hashtable_from_port_zone_pairs(
                             (const char **)payload, (int) num_entries);
         parse_ok = (zones_on_host != NULL);
+        break;
+    default:
+        break;
     }
     g_strfreev(payload);
 
     if (!parse_ok) {
         LOG(ERROR, "%s: Failed to parse %s payload", __func__,
-            ct_del_args.op_type == SAVE_IPS_OP ? "ips_on_host"
+            ct_del_args.mode == SAVE_IP_MODE ? "ips_on_host"
                                                : "zones_on_host");
-        return fail_on_clear(invocation, "failed to parse clear payload");
+        return complete_on_clear(object, invocation);
     }
 
     pthread_mutex_lock(&ct_del_args.mutex);
-    if (ct_del_args.op_type == SAVE_IPS_OP) {
+    switch (ct_del_args.mode) {
+    case SAVE_IP_MODE:
         ct_del_args.ips_on_host = ips_on_host;
-    } else {
+        break;
+    case SAVE_ZONE_MODE:
         ct_del_args.zones_on_host = zones_on_host;
+        break;
+    default:
+        break;
     }
     ct_del_args.clear_called = true;
     pthread_cond_signal(&ct_del_args.clear_called_cond);
     pthread_mutex_unlock(&ct_del_args.mutex);
 
-    if (ct_del_args.op_type == SAVE_IPS_OP) {
+    switch (ct_del_args.mode) {
+    case SAVE_IP_MODE:
         LOG(INFO, "%s: Clear completed (received %zu IPs)",
             __func__, num_entries);
-    } else {
+        break;
+    case SAVE_ZONE_MODE:
         LOG(INFO, "%s: Clear completed (received %zu port/zone pairs)",
             __func__, num_entries / 2);
+        break;
+    default:
+        break;
     }
     return complete_on_clear(object, invocation);
 }
@@ -683,59 +651,6 @@ err:
 }
 
 /**
- * Quit the dbus GMainLoop from its own GMainContext.
- * - Invoked as an idle so the quit runs inside g_main_loop_run even if
- *   it was requested after the loop pointer was published and before
- *   run() was entered. Direct g_main_loop_quit() from another thread is
- *   lost in that window because run() sets is_running = TRUE on entry.
- * - Drops the extra ref taken by dbus_server_request_quit.
- *
- * Args:
- *   @data GMainLoop to quit. Owns one reference.
- *
- * Returns:
- *   G_SOURCE_REMOVE.
- */
-static gboolean
-quit_loop_idle(gpointer data)
-{
-    GMainLoop *main_loop = data;
-
-    g_main_loop_quit(main_loop);
-    g_main_loop_unref(main_loop);
-    return G_SOURCE_REMOVE;
-}
-
-/**
- * Ask the dbus thread to leave its main loop.
- * - See dbus_server.h for the quit contract.
- *
- * Args:
- *   @targs dbus thread args. NULL is ignored.
- */
-void
-dbus_server_request_quit(struct dbus_targs *targs)
-{
-    GMainLoop *loop_copy = NULL;
-
-    if (targs == NULL) {
-        return;
-    }
-
-    pthread_mutex_lock(&targs->loop_mu);
-    targs->should_quit = true;
-    if (targs->loop != NULL) {
-        loop_copy = g_main_loop_ref(targs->loop);
-    }
-    pthread_mutex_unlock(&targs->loop_mu);
-
-    if (loop_copy != NULL) {
-        g_main_context_invoke(g_main_loop_get_context(loop_copy),
-                              quit_loop_idle, loop_copy);
-    }
-}
-
-/**
  * Starts the dbus server.
  *
  * This function performs the following tasks:
@@ -753,8 +668,6 @@ void *
 dbus_server_init(void *data)
 {
     guint dbus_id;
-    GMainLoop *local_loop;
-    bool quit_early;
 
     struct dbus_targs *targs = data;
 
@@ -772,30 +685,7 @@ dbus_server_init(void *data)
         }
     }
 
-    /* Publish the loop atomically with the should_quit check so a quit
-     * that arrived before g_main_loop_new is honoured without entering
-     * run. A quit after this unlock is delivered as an idle on the
-     * loop's context (see dbus_server_request_quit). Mirroring to the
-     * file-static `loop` keeps complete_on_load / complete_on_clear
-     * working unchanged. */
-    local_loop = g_main_loop_new(NULL, FALSE);
-    pthread_mutex_lock(&targs->loop_mu);
-    targs->loop = local_loop;
-    loop = local_loop;
-    quit_early = targs->should_quit;
-    pthread_mutex_unlock(&targs->loop_mu);
-
-    if (quit_early) {
-        LOG(INFO, "%s: shutdown requested before loop start; exiting.",
-            __func__);
-        pthread_mutex_lock(&targs->loop_mu);
-        targs->loop = NULL;
-        loop = NULL;
-        pthread_mutex_unlock(&targs->loop_mu);
-        g_main_loop_unref(local_loop);
-        *(targs->stop_flag) = true;
-        return NULL;
-    }
+    loop = g_main_loop_new(NULL, FALSE);
 
     dbus_id = g_bus_own_name(G_BUS_TYPE_SYSTEM,
                              dbus_name,
@@ -806,14 +696,10 @@ dbus_server_init(void *data)
                              data,
                              NULL);
 
-    g_main_loop_run(local_loop);
+    g_main_loop_run(loop);
     g_bus_unown_name(dbus_id);
-
-    pthread_mutex_lock(&targs->loop_mu);
-    targs->loop = NULL;
+    g_main_loop_unref(loop);
     loop = NULL;
-    pthread_mutex_unlock(&targs->loop_mu);
-    g_main_loop_unref(local_loop);
 
     // Set the boolean flag to true, so that netlink threads can
     // gracefully exit

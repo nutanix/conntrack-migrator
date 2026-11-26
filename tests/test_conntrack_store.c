@@ -19,8 +19,8 @@
 #include "conntrack_store.h"
 
 // ========================= START of dummy functions =========================
-// records the op_type the store forwarded to the entry builders
-static enum save_mode_op_type last_op_type_seen;
+// records the mode the store forwarded to the entry builders
+static enum op_mode last_mode_seen;
 
 void
 conntrack_entry_destroy_g_wrapper(void *obj)
@@ -36,10 +36,10 @@ conntrack_entry_destroy_g_wrapper(void *obj)
 * */
 struct conntrack_entry *
 conntrack_entry_from_nf_conntrack(const struct nf_conntrack *ct,
-                                  enum save_mode_op_type op_type)
+                                  enum op_mode mode)
 {
     struct conntrack_entry *entry = g_malloc(sizeof(struct conntrack_entry));
-    last_op_type_seen = op_type;
+    last_mode_seen = mode;
     entry->data_size = nfct_get_attr_u32(ct, ATTR_TIMEOUT);
     uint32_t ct_mark = nfct_get_attr_u32(ct, ATTR_MARK);
 
@@ -52,10 +52,10 @@ conntrack_entry_from_nf_conntrack(const struct nf_conntrack *ct,
 struct conntrack_entry *
 get_conntrack_entry_from_update(struct conntrack_entry *e,
                                 const struct nf_conntrack *ct,
-                                enum save_mode_op_type op_type)
+                                enum op_mode mode)
 {
     struct conntrack_entry *entry = g_malloc(sizeof(struct conntrack_entry));
-    last_op_type_seen = op_type;
+    last_mode_seen = mode;
     entry->data_size = nfct_get_attr_u32(ct, ATTR_TIMEOUT);
     uint32_t ct_mark = nfct_get_attr_u32(ct, ATTR_MARK);
     if (ct_mark == 1)
@@ -100,7 +100,7 @@ START_TEST(test_update_conntrack_store_new_event)
     nfct_set_attr_u32(ct, ATTR_MARK, 0);
     nfct_set_attr_u32(ct, ATTR_TIMEOUT, 100);
 
-    update_conntrack_store(store, ct, NFCT_T_NEW, SAVE_IPS_OP);
+    update_conntrack_store(store, ct, NFCT_T_NEW, SAVE_IP_MODE);
 
     ck_assert_int_eq(g_hash_table_size(store->store), 1);
 
@@ -109,7 +109,7 @@ START_TEST(test_update_conntrack_store_new_event)
 
     ck_assert(ct_entry != NULL); // entry should be present in the hashtable
     ck_assert(ct_entry->data_size == 100); // this should be equal to timeout
-    ck_assert(last_op_type_seen == SAVE_IPS_OP); // op_type forwarded to entry builder
+    ck_assert(last_mode_seen == SAVE_IP_MODE); // mode forwarded to entry builder
 }
 END_TEST
 
@@ -137,7 +137,7 @@ START_TEST(test_update_conntrack_store_new_event_ct_entry_failed)
     nfct_set_attr_u32(ct, ATTR_MARK, 1);
     nfct_set_attr_u32(ct, ATTR_TIMEOUT, 100);
 
-    update_conntrack_store(store, ct, NFCT_T_NEW, SAVE_IPS_OP);
+    update_conntrack_store(store, ct, NFCT_T_NEW, SAVE_IP_MODE);
 
     ck_assert_int_eq(g_hash_table_size(store->store), 0);
     const gpointer key = GINT_TO_POINTER(t);
@@ -165,7 +165,7 @@ START_TEST(test_update_conntrack_store_new_event_ct_entry_invalid_id)
     nfct_set_attr_u32(ct, ATTR_MARK, 0);
     nfct_set_attr_u32(ct, ATTR_TIMEOUT, 100);
 
-    update_conntrack_store(store, ct, NFCT_T_NEW, SAVE_IPS_OP);
+    update_conntrack_store(store, ct, NFCT_T_NEW, SAVE_IP_MODE);
 
     ck_assert_int_eq(g_hash_table_size(store->store), 0);
 }
@@ -194,11 +194,11 @@ START_TEST(test_update_conntrack_store_update_event)
     nfct_set_attr_u32(ct, ATTR_TIMEOUT, 100);
 
     // first create an entry in the store
-    update_conntrack_store(store, ct, NFCT_T_NEW, SAVE_IPS_OP);
+    update_conntrack_store(store, ct, NFCT_T_NEW, SAVE_IP_MODE);
 
     // update the entry
     nfct_set_attr_u32(ct, ATTR_TIMEOUT, 200);
-    update_conntrack_store(store, ct, NFCT_T_UPDATE, SAVE_IPS_OP);
+    update_conntrack_store(store, ct, NFCT_T_UPDATE, SAVE_IP_MODE);
 
     ck_assert_int_eq(g_hash_table_size(store->store), 1);
     const gpointer key = GINT_TO_POINTER(t);
@@ -233,7 +233,7 @@ START_TEST(test_update_conntrack_store_update_event_for_non_existent_entry)
     ck_assert_int_eq(g_hash_table_size(store->store), 0);
 
     // Directly send the update
-    update_conntrack_store(store, ct, NFCT_T_UPDATE, SAVE_IPS_OP);
+    update_conntrack_store(store, ct, NFCT_T_UPDATE, SAVE_IP_MODE);
 
     ck_assert_int_eq(g_hash_table_size(store->store), 1);
     const gpointer key = GINT_TO_POINTER(t);
@@ -265,7 +265,7 @@ START_TEST(test_update_conntrack_store_update_event_ct_entry_failed)
     nfct_set_attr_u32(ct, ATTR_MARK, 0);
     nfct_set_attr_u32(ct, ATTR_TIMEOUT, 100);
 
-    update_conntrack_store(store, ct, NFCT_T_NEW, SAVE_IPS_OP);
+    update_conntrack_store(store, ct, NFCT_T_NEW, SAVE_IP_MODE);
     ck_assert_int_eq(g_hash_table_size(store->store), 1);
 
     // send the update, but make get_conntrack_entry_from_update to return NULL
@@ -273,7 +273,7 @@ START_TEST(test_update_conntrack_store_update_event_ct_entry_failed)
 
     // this makes the dummy fn get_conntrack_entry_from_update return NULL
     nfct_set_attr_u32(ct, ATTR_MARK, 1);
-    update_conntrack_store(store, ct, NFCT_T_UPDATE, SAVE_IPS_OP);
+    update_conntrack_store(store, ct, NFCT_T_UPDATE, SAVE_IP_MODE);
 
     ck_assert_int_eq(g_hash_table_size(store->store), 1);
     const gpointer key = GINT_TO_POINTER(t);
@@ -302,7 +302,7 @@ START_TEST(test_update_conntrack_store_update_event_ct_entry_invalid_id)
     nfct_set_attr_u32(ct, ATTR_MARK, 0);
     nfct_set_attr_u32(ct, ATTR_TIMEOUT, 100);
 
-    update_conntrack_store(store, ct, NFCT_T_UPDATE, SAVE_IPS_OP);
+    update_conntrack_store(store, ct, NFCT_T_UPDATE, SAVE_IP_MODE);
 
     ck_assert_int_eq(g_hash_table_size(store->store), 0);
 }
@@ -329,10 +329,10 @@ START_TEST(test_update_conntrack_store_destroy_event)
     nfct_set_attr_u32(ct, ATTR_TIMEOUT, 100);
 
     // first create an entry in the store
-    update_conntrack_store(store, ct, NFCT_T_NEW, SAVE_IPS_OP);
+    update_conntrack_store(store, ct, NFCT_T_NEW, SAVE_IP_MODE);
 
     // destroy the entry
-    update_conntrack_store(store, ct, NFCT_T_DESTROY, SAVE_IPS_OP);
+    update_conntrack_store(store, ct, NFCT_T_DESTROY, SAVE_IP_MODE);
 
     ck_assert_int_eq(g_hash_table_size(store->store), 0);
 }
@@ -361,7 +361,7 @@ START_TEST(test_update_conntrack_store_destroy_event_non_existent_entry)
     ck_assert_int_eq(g_hash_table_size(store->store), 0);
 
     // Directly send destroy with creating the entry.
-    update_conntrack_store(store, ct, NFCT_T_DESTROY, SAVE_IPS_OP);
+    update_conntrack_store(store, ct, NFCT_T_DESTROY, SAVE_IP_MODE);
 
     ck_assert_int_eq(g_hash_table_size(store->store), 0);
 }
@@ -387,7 +387,7 @@ START_TEST(test_update_conntrack_store_destroy_event_ct_entry_invalid_id)
     nfct_set_attr_u32(ct, ATTR_TIMEOUT, 100);
 
     // destroy the entry
-    update_conntrack_store(store, ct, NFCT_T_DESTROY, SAVE_IPS_OP);
+    update_conntrack_store(store, ct, NFCT_T_DESTROY, SAVE_IP_MODE);
 
     ck_assert_int_eq(g_hash_table_size(store->store), 0);
 }
@@ -414,7 +414,7 @@ START_TEST(test_update_conntrack_store_unknown_event)
     nfct_set_attr_u32(ct, ATTR_ID, 10);
 
     // Send an unknown event
-    update_conntrack_store(store, ct, NFCT_T_UNKNOWN, SAVE_IPS_OP);
+    update_conntrack_store(store, ct, NFCT_T_UNKNOWN, SAVE_IP_MODE);
 
     // check no change to hashtable size
     ck_assert_int_eq(g_hash_table_size(store->store), 0);
@@ -463,15 +463,15 @@ START_TEST(test_update_conntrack_store_forwards_zone_op_type)
     nfct_set_attr_u32(ct, ATTR_TIMEOUT, 100);
 
     // NEW path -> conntrack_entry_from_nf_conntrack receives the mode
-    last_op_type_seen = SAVE_IPS_OP;
-    update_conntrack_store(store, ct, NFCT_T_NEW, SAVE_PORT_ZONE_OP);
-    ck_assert(last_op_type_seen == SAVE_PORT_ZONE_OP);
+    last_mode_seen = SAVE_IP_MODE;
+    update_conntrack_store(store, ct, NFCT_T_NEW, SAVE_ZONE_MODE);
+    ck_assert(last_mode_seen == SAVE_ZONE_MODE);
 
     // UPDATE (existing entry) path -> get_conntrack_entry_from_update receives the mode
-    last_op_type_seen = SAVE_IPS_OP;
+    last_mode_seen = SAVE_IP_MODE;
     nfct_set_attr_u32(ct, ATTR_TIMEOUT, 200);
-    update_conntrack_store(store, ct, NFCT_T_UPDATE, SAVE_PORT_ZONE_OP);
-    ck_assert(last_op_type_seen == SAVE_PORT_ZONE_OP);
+    update_conntrack_store(store, ct, NFCT_T_UPDATE, SAVE_ZONE_MODE);
+    ck_assert(last_mode_seen == SAVE_ZONE_MODE);
 }
 END_TEST
 
@@ -484,7 +484,7 @@ START_TEST(test_update_conntrack_store_null_ct)
     ck_assert(store->store != NULL);
 
     // NULL ct must be ignored (no crash) and leave the store untouched
-    update_conntrack_store(store, NULL, NFCT_T_NEW, SAVE_IPS_OP);
+    update_conntrack_store(store, NULL, NFCT_T_NEW, SAVE_IP_MODE);
 
     ck_assert_int_eq(g_hash_table_size(store->store), 0);
 }

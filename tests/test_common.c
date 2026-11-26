@@ -105,14 +105,12 @@ START_TEST(test_create_hashtable_from_ip_list_null_list_positive_count)
 }
 END_TEST
 
-START_TEST(test_convert_save_mode_op_type_to_string)
+START_TEST(test_convert_op_mode_to_string)
 {
-    const char *ips_str = convert_save_mode_op_type_to_string(SAVE_IPS_OP);
-    const char *zone_str =
-        convert_save_mode_op_type_to_string(SAVE_PORT_ZONE_OP);
-
-    ck_assert_str_eq(ips_str, "IPS");
-    ck_assert_str_eq(zone_str, "PORT_ZONE");
+    ck_assert_str_eq(convert_op_mode_to_string(LOAD_IP_MODE), "LOAD_IP");
+    ck_assert_str_eq(convert_op_mode_to_string(SAVE_IP_MODE), "SAVE_IP");
+    ck_assert_str_eq(convert_op_mode_to_string(LOAD_ZONE_MODE), "LOAD_ZONE");
+    ck_assert_str_eq(convert_op_mode_to_string(SAVE_ZONE_MODE), "SAVE_ZONE");
 }
 END_TEST
 
@@ -294,7 +292,7 @@ START_TEST(test_create_save_mode_config_for_ip_mode)
     struct save_mode_config *cfg = create_save_mode_config_for_ip_mode(ips);
 
     ck_assert(cfg != NULL);
-    ck_assert_int_eq(cfg->op_type, SAVE_IPS_OP);
+    ck_assert_int_eq(cfg->mode, SAVE_IP_MODE);
     ck_assert(cfg->ips_to_migrate == ips);
 
     destroy_save_mode_config(cfg);
@@ -308,7 +306,7 @@ START_TEST(test_create_save_mode_config_for_port_zone_mode)
         create_save_mode_config_for_port_zone_mode(zones);
 
     ck_assert(cfg != NULL);
-    ck_assert_int_eq(cfg->op_type, SAVE_PORT_ZONE_OP);
+    ck_assert_int_eq(cfg->mode, SAVE_ZONE_MODE);
     ck_assert(cfg->zones_to_migrate == zones);
 
     destroy_save_mode_config(cfg);
@@ -333,7 +331,7 @@ START_TEST(test_create_load_mode_config_for_ip_mode)
     struct load_mode_config *cfg = create_load_mode_config_for_ip_mode();
 
     ck_assert(cfg != NULL);
-    ck_assert_int_eq(cfg->op_type, LOAD_IPS_OP);
+    ck_assert_int_eq(cfg->mode, LOAD_IP_MODE);
     ck_assert(cfg->src_dst_zone_map == NULL);
 
     destroy_load_mode_config(cfg);
@@ -347,7 +345,7 @@ START_TEST(test_create_load_mode_config_for_port_zone_mode)
         create_load_mode_config_for_port_zone_mode(map);
 
     ck_assert(cfg != NULL);
-    ck_assert_int_eq(cfg->op_type, LOAD_PORT_ZONE_OP);
+    ck_assert_int_eq(cfg->mode, LOAD_ZONE_MODE);
     ck_assert(cfg->src_dst_zone_map == map);
 
     destroy_load_mode_config(cfg);
@@ -387,8 +385,8 @@ Suite *common_suite(void)
     tcase_add_test(tc_core,
                    test_create_hashtable_from_ip_list_null_list_positive_count);
 
-    /* convert_save_mode_op_type_to_string */
-    tcase_add_test(tc_core, test_convert_save_mode_op_type_to_string);
+    /* convert_op_mode_to_string */
+    tcase_add_test(tc_core, test_convert_op_mode_to_string);
 
     /* is_valid_uuid_string */
     tcase_add_test(tc_core, test_is_valid_uuid_string_valid);

@@ -57,7 +57,7 @@ void
 update_conntrack_store(struct conntrack_store *conn_store,
                        const struct nf_conntrack *ct,
                        enum nf_conntrack_msg_type type,
-                       enum save_mode_op_type op_type)
+                       enum op_mode mode)
 {
     // For the purpose of testing we are using ct mark as id. because
     // ct_id is not known while programming so validation becomes easier.
@@ -92,9 +92,15 @@ update_conntrack_store(struct conntrack_store *conn_store,
 }
 
 const char *
-convert_save_mode_op_type_to_string(enum save_mode_op_type op_type)
+convert_op_mode_to_string(enum op_mode mode)
 {
-    return op_type == SAVE_IPS_OP ? "ips" : "port_zone";
+    switch (mode) {
+    case LOAD_IP_MODE:   return "LOAD_IP";
+    case SAVE_IP_MODE:   return "SAVE_IP";
+    case LOAD_ZONE_MODE: return "LOAD_ZONE";
+    case SAVE_ZONE_MODE: return "SAVE_ZONE";
+    }
+    return "UNKNOWN";
 }
 //=========================End of dependencies=================================
 
@@ -332,7 +338,7 @@ START_TEST(test_conntrack_dump)
     ck_assert(ips_to_migrate != NULL);
 
     struct save_mode_config save_config = {
-        .op_type = SAVE_IPS_OP,
+        .mode = SAVE_IP_MODE,
         .ips_to_migrate = ips_to_migrate
     };
     ret = get_conntrack_dump(h, &save_config);
@@ -404,7 +410,7 @@ START_TEST(test_conntrack_dump_for_zone)
     ck_assert(zones_to_migrate != NULL);
 
     struct save_mode_config save_config = {
-        .op_type = SAVE_PORT_ZONE_OP,
+        .mode = SAVE_ZONE_MODE,
         .zones_to_migrate = zones_to_migrate
     };
     ret = get_conntrack_dump(h, &save_config);
@@ -561,7 +567,7 @@ START_TEST(test_delete_conntrack)
     ck_assert(ips_on_host != NULL);
 
     struct ct_delete_args args  = {
-        .op_type = SAVE_IPS_OP,
+        .mode = SAVE_IP_MODE,
         .ips_migrated = ips_migrated,
         .ips_on_host = ips_on_host,
         .clear_called = true,
@@ -583,7 +589,7 @@ START_TEST(test_delete_conntrack)
     GHashTable *ips_to_migrate = ht_from_ip_list(_ips_to_mig, 6);
 
     struct save_mode_config save_config = {
-        .op_type = SAVE_IPS_OP,
+        .mode = SAVE_IP_MODE,
         .ips_to_migrate = ips_to_migrate
     };
     ret = get_conntrack_dump(h, &save_config);
@@ -648,7 +654,7 @@ START_TEST(test_delete_conntrack_for_zone)
     ck_assert(zones_on_host != NULL);
 
     struct ct_delete_args args = {
-        .op_type = SAVE_PORT_ZONE_OP,
+        .mode = SAVE_ZONE_MODE,
         .zones_migrated = zones_migrated,
         .zones_on_host = zones_on_host,
         .clear_called = true,
@@ -670,7 +676,7 @@ START_TEST(test_delete_conntrack_for_zone)
     GHashTable *zones_to_migrate = ht_from_zone_list(verify_zones, 3);
 
     struct save_mode_config save_config = {
-        .op_type = SAVE_PORT_ZONE_OP,
+        .mode = SAVE_ZONE_MODE,
         .zones_to_migrate = zones_to_migrate
     };
     ret = get_conntrack_dump(h, &save_config);
@@ -752,7 +758,7 @@ START_TEST(test_conntrack_events_for_src)
 
     stop_flag = false;
     struct save_mode_config save_config = {
-        .op_type = SAVE_IPS_OP,
+        .mode = SAVE_IP_MODE,
         .ips_to_migrate = ips_to_migrate
     };
     struct ct_events_targs args;
@@ -863,7 +869,7 @@ START_TEST(test_conntrack_events_for_dst)
 
     stop_flag = false;
     struct save_mode_config save_config = {
-        .op_type = SAVE_IPS_OP,
+        .mode = SAVE_IP_MODE,
         .ips_to_migrate = ips_to_migrate
     };
     struct ct_events_targs args;
@@ -973,7 +979,7 @@ START_TEST(test_conntrack_events_for_zone)
     // on CT zone regardless of direction), so a single test suffices.
     stop_flag = false;
     struct save_mode_config save_config = {
-        .op_type = SAVE_PORT_ZONE_OP,
+        .mode = SAVE_ZONE_MODE,
         .zones_to_migrate = zones_to_migrate
     };
     struct ct_events_targs args;

@@ -43,22 +43,21 @@
 #define MIN_ACCEPTABLE_VALUE_FOR_NUM_IPS      0
 
 /**
- * SAVE filter kind. Set once from CLI mode (SAVE_IP or SAVE_ZONE).
- * Used by lower layers to pick IP vs zone filtering.
+ * Mode of operation. Chosen explicitly on the CLI (argv[1]).
+ * 1/2 keep the old IP paths. 3/4 are the zone paths.
+ *
+ * Defined here (not dbus_server.h) so save/load/delete configs in this
+ * header can use it without a circular include.
  */
-enum save_mode_op_type {
-    SAVE_IPS_OP,
-    SAVE_PORT_ZONE_OP
+enum op_mode {
+    LOAD_IP_MODE = 1,   /* Destination: program CT entries (IP path) */
+    SAVE_IP_MODE = 2,   /* Source: capture CT entries by IP */
+    LOAD_ZONE_MODE = 3, /* Destination: program CT entries with zone remap */
+    SAVE_ZONE_MODE = 4  /* Source: capture CT entries by CT zone */
 };
 
-/**
- * LOAD rewrite kind. Set once from CLI mode (LOAD_IP or LOAD_ZONE).
- * LOAD_IP: pass-through. LOAD_ZONE: apply src->dst zone rewrite.
- */
-enum load_mode_op_type {
-    LOAD_IPS_OP,
-    LOAD_PORT_ZONE_OP
-};
+bool is_save_mode(enum op_mode mode);
+bool is_load_mode(enum op_mode mode);
 
 /**
  * Runtime configuration for capturing source flows.
@@ -66,42 +65,41 @@ enum load_mode_op_type {
  * A migration tracks flows by IP addresses or by zones, never both,
  * so the two hashtables share a union.
  *
- * @op_type selects the active table:
- *   SAVE_IPS_OP:       ips_to_migrate
- *   SAVE_PORT_ZONE_OP: zones_to_migrate
+ * @mode selects the active table:
+ *   SAVE_IP_MODE:   ips_to_migrate
+ *   SAVE_ZONE_MODE: zones_to_migrate
  *
- * destroy_save_mode_config() uses @op_type to free the active table.
+ * destroy_save_mode_config() uses @mode to free the active table.
  */
 struct save_mode_config {
-    enum save_mode_op_type op_type;
+    enum op_mode mode;
     union {
-        GHashTable *ips_to_migrate;     /* op_type == SAVE_IPS_OP       */
-        GHashTable *zones_to_migrate;   /* op_type == SAVE_PORT_ZONE_OP */
+        GHashTable *ips_to_migrate;     /* mode == SAVE_IP_MODE   */
+        GHashTable *zones_to_migrate;   /* mode == SAVE_ZONE_MODE */
     };
 };
 
 /**
- * LOAD-mode runtime config bundle. Tagged union over CLI sub-mode:
- *   op_type == LOAD_IPS_OP        -> src_dst_zone_map is NULL; pass-through.
- *   op_type == LOAD_PORT_ZONE_OP  -> src_dst_zone_map is uint16->uint16
- *                                    map, keyed by old_ct_zone (source
- *                                    side), value is the new_ct_zone
- *                                    (destination side) to write before
- *                                    programming each CT entry.
+ * LOAD-mode runtime config bundle. Tagged by CLI mode:
+ *   LOAD_IP_MODE:   src_dst_zone_map is NULL; pass-through.
+ *   LOAD_ZONE_MODE: src_dst_zone_map is uint16->uint16 map, keyed by
+ *                   old_ct_zone (source side), value is the new_ct_zone
+ *                   (destination side) to write before programming each
+ *                   CT entry.
  * Owned by load_mode_config and freed by destroy_load_mode_config.
  */
 struct load_mode_config {
-    enum load_mode_op_type op_type;
+    enum op_mode mode;
     GHashTable *src_dst_zone_map;
 };
 
 /**
- * Log name for a SAVE sub-mode.
+ * Log name for an op_mode value.
  *
- * @op_type SAVE sub-mode tag.
+ * @mode CLI / runtime mode tag.
  */
 const char *
-convert_save_mode_op_type_to_string(enum save_mode_op_type);
+convert_op_mode_to_string(enum op_mode);
 
 /**
  * Builds a hashtable of IPv4 addresses from decimal strings.

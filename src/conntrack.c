@@ -45,27 +45,27 @@ typedef int (*dump_cb)(enum nf_conntrack_msg_type type,
  * Arguments for the callback that scans the kernel conntrack dump
  * during Clear.
  *
- * op_type says how this migration identified flows.
- *   SAVE_IPS_OP:       compare the entry's IPs with ips_migrated
+ * mode says how this migration identified flows.
+ *   SAVE_IP_MODE:       compare the entry's IPs with ips_migrated
  *                      and ips_on_host.
- *   SAVE_PORT_ZONE_OP: compare the entry's zone with zones_migrated
+ *   SAVE_ZONE_MODE: compare the entry's zone with zones_migrated
  *                      and zones_on_host.
  *
  * An entry is kept for deletion when it was migrated and its IP or
  * zone is no longer on this host. Those entries are stored in ct_store.
  */
 struct delete_ct_dump_cb_args {
-    enum save_mode_op_type op_type; // selects which arm of the union below is valid
+    enum op_mode mode; // selects which arm of the union below is valid
 
     /* Active sub-mode state, mirroring struct ct_delete_args. Anonymous
      * inner structs keep field access flat (cb_args->ips_migrated etc.). */
     union {
-        /* op_type == SAVE_IPS_OP */
+        /* mode == SAVE_IP_MODE */
         struct {
             GHashTable *ips_migrated; // IPs for which CT entries have been migrated
             GHashTable *ips_on_host;  // IPs that are currently present on the host
         };
-        /* op_type == SAVE_PORT_ZONE_OP */
+        /* mode == SAVE_ZONE_MODE */
         struct {
             GHashTable *zones_migrated; // CT zones for which entries have been migrated
             GHashTable *zones_on_host;  // CT zones currently owned by ports on this host
@@ -155,16 +155,16 @@ is_zone_in_hashtable(uint16_t zone, GHashTable *ht)
  * Common to both modes:
  *  - source and destination IPv4 addresses are set.
  *
- * IP mode (SAVE_IPS_OP):
+ * IP mode (SAVE_IP_MODE):
  *  - Zone information is not present.
  *
- * Zone mode (SAVE_PORT_ZONE_OP):
+ * Zone mode (SAVE_ZONE_MODE):
  *  - ATTR_ZONE is set, so the dispatcher has a key to filter on.
  *
  * Args:
  *   @type nf message type.
  *   @ct pointer to the conntrack entry.
- *   @op_type active SAVE sub-mode.
+ *   @mode active SAVE sub-mode.
  *
  * Returns:
  *   true in case the CT entry passes the above mentioned checks,
@@ -172,7 +172,7 @@ is_zone_in_hashtable(uint16_t zone, GHashTable *ht)
  */
 static bool
 validate_ct_entry(enum nf_conntrack_msg_type type, const struct nf_conntrack *ct,
-                  enum save_mode_op_type op_type)
+                  enum op_mode mode)
 {
     if (ct == NULL) {
         LOG(ERROR, "%s: ct is NULL", __func__);
@@ -191,16 +191,21 @@ validate_ct_entry(enum nf_conntrack_msg_type type, const struct nf_conntrack *ct
         return false;
     }
 
-    if (op_type == SAVE_IPS_OP) {
+    switch (mode) {
+    case SAVE_IP_MODE:
         if (nfct_attr_is_set(ct, ATTR_ZONE) > 0 ||
             nfct_attr_is_set(ct, ATTR_ORIG_ZONE) > 0 ||
             nfct_attr_is_set(ct, ATTR_REPL_ZONE) > 0) {
             return false;
         }
-    } else {
+        break;
+    case SAVE_ZONE_MODE:
         if (nfct_attr_is_set(ct, ATTR_ZONE) <= 0) {
             return false;
         }
+        break;
+    default:
+        break;
     }
 
     return true;
@@ -250,17 +255,20 @@ conntrack_dump_callback(enum nf_conntrack_msg_type type,
 
     save_config = data;
 
-    if (!validate_ct_entry(type, ct, save_config->op_type)) {
+    if (!validate_ct_entry(type, ct, save_config->mode)) {
         return NFCT_CB_CONTINUE;
     }
 
-    if (save_config->op_type == SAVE_IPS_OP) {
+    is_entry_useful = false;
+    switch (save_config->mode) {
+    case SAVE_IP_MODE:
         src_addr = (struct in_addr *)nfct_get_attr(ct, ATTR_ORIG_IPV4_SRC);
         dst_addr = (struct in_addr *)nfct_get_attr(ct, ATTR_ORIG_IPV4_DST);
 
         is_entry_useful = is_src_or_dst_in_hashtable(src_addr, dst_addr,
                                                      save_config->ips_to_migrate);
-    } else {
+        break;
+    case SAVE_ZONE_MODE: {
         uint16_t zone;
         if (!ct_get_migration_zone(ct, &zone)) {
             LOG(WARNING, "%s: dump entry has no zone attribute; skipping.",
@@ -269,10 +277,14 @@ conntrack_dump_callback(enum nf_conntrack_msg_type type,
         }
         is_entry_useful = is_zone_in_hashtable(zone,
                                                save_config->zones_to_migrate);
+        break;
+    }
+    default:
+        return NFCT_CB_CONTINUE;
     }
 
     if (is_entry_useful) {
-        update_conntrack_store(conn_store, ct, type, save_config->op_type);
+        update_conntrack_store(conn_store, ct, type, save_config->mode);
     }
 
     return NFCT_CB_CONTINUE;
@@ -348,7 +360,7 @@ get_conntrack_dump(struct nfct_handle *handle,
  *
  * mnl_cb_run takes a single void *user_data; this struct bundles the
  * SAVE-mode config pointer with the stop_flag so the callback can
- * dispatch on op_type and exit gracefully.
+ * dispatch on mode and exit gracefully.
  */
 struct events_cb_ctx {
     struct save_mode_config *save_config;
@@ -411,12 +423,13 @@ conntrack_events_callback(const struct nlmsghdr *nlh, void *data)
 
     nfct_nlmsg_parse(nlh, ct);
 
-    if (!validate_ct_entry(type, ct, ctx->save_config->op_type)) {
+    if (!validate_ct_entry(type, ct, ctx->save_config->mode)) {
         goto out;
     }
 
     /* BPF couldn't pre-filter zone-mode events, so do it in-callback. */
-    if (ctx->save_config->op_type == SAVE_PORT_ZONE_OP) {
+    switch (ctx->save_config->mode) {
+    case SAVE_ZONE_MODE: {
         uint16_t zone;
         if (!ct_get_migration_zone(ct, &zone)) {
             LOG(WARNING, "%s: event has no zone attribute; skipping.",
@@ -426,9 +439,14 @@ conntrack_events_callback(const struct nlmsghdr *nlh, void *data)
         if (!is_zone_in_hashtable(zone, ctx->save_config->zones_to_migrate)) {
             goto out;
         }
+        break;
+    }
+    case SAVE_IP_MODE:
+    default:
+        break;
     }
 
-    update_conntrack_store(conn_store, ct, type, ctx->save_config->op_type);
+    update_conntrack_store(conn_store, ct, type, ctx->save_config->mode);
 
 out:
     nfct_destroy(ct);
@@ -535,8 +553,9 @@ listen_for_conntrack_events(struct mnl_socket *nl,
     // Attach the IP based filter to the socket. BPF can't filter on CT
     // zone, so zone-mode threads run unfiltered and the callback does the
     // zone match in-process. filter / filter_attach_ret live only inside
-    // this branch -- the zone path never touches them.
-    if (save_config->op_type == SAVE_IPS_OP) {
+    // the SAVE_IP branch -- the zone path never touches them.
+    switch (save_config->mode) {
+    case SAVE_IP_MODE: {
         struct nfct_filter *filter =
             create_nfct_filter(save_config->ips_to_migrate, is_src_filter);
         int filter_attach_ret = nfct_filter_attach(fd, filter);
@@ -547,6 +566,11 @@ listen_for_conntrack_events(struct mnl_socket *nl,
             return -1;
         }
         nfct_filter_destroy(filter);
+        break;
+    }
+    case SAVE_ZONE_MODE:
+    default:
+        break;
     }
 
     // Read from the socket using select synchronous IO
@@ -804,11 +828,14 @@ delete_conntrack_dump_callback(enum nf_conntrack_msg_type type,
 
     cb_args = data;
 
-    if (!validate_ct_entry(type, ct, cb_args->op_type)) {
+    if (!validate_ct_entry(type, ct, cb_args->mode)) {
         return NFCT_CB_CONTINUE;
     }
 
-    if (cb_args->op_type == SAVE_IPS_OP) {
+    in_migrated = false;
+    in_on_host = false;
+    switch (cb_args->mode) {
+    case SAVE_IP_MODE: {
         struct in_addr *src_addr, *dst_addr;
 
         src_addr = (struct in_addr *)nfct_get_attr(ct, ATTR_ORIG_IPV4_SRC);
@@ -823,7 +850,9 @@ delete_conntrack_dump_callback(enum nf_conntrack_msg_type type,
                                                  cb_args->ips_migrated);
         in_on_host  = is_src_or_dst_in_hashtable(src_addr, dst_addr,
                                                  cb_args->ips_on_host);
-    } else {   /* SAVE_PORT_ZONE_OP */
+        break;
+    }
+    case SAVE_ZONE_MODE: {
         uint16_t zone;
         if (!ct_get_migration_zone(ct, &zone)) {
             LOG(WARNING, "%s: delete-dump entry has no zone attribute; "
@@ -834,6 +863,10 @@ delete_conntrack_dump_callback(enum nf_conntrack_msg_type type,
         in_migrated = is_zone_in_hashtable(zone, cb_args->zones_migrated);
         in_on_host  = (cb_args->zones_on_host != NULL) &&
                       is_zone_in_hashtable(zone, cb_args->zones_on_host);
+        break;
+    }
+    default:
+        return NFCT_CB_CONTINUE;
     }
 
     if (in_migrated && !in_on_host) {
@@ -910,7 +943,7 @@ ct_destroy_g_wrapper(void *ct)
  *
  * Args:
  *   @handle handle to the netlink socket.
- *   @args   delete-thread arguments. Mode-aware via args->op_type.
+ *   @args   delete-thread arguments. Mode-aware via args->mode.
  */
 static void
 _delete_ct_entries(struct nfct_handle *handle, struct ct_delete_args *args)
@@ -926,19 +959,21 @@ _delete_ct_entries(struct nfct_handle *handle, struct ct_delete_args *args)
 
     /* Take conntrack dump to get the entries to be deleted. Both
      * structs now use a tagged union for the per-mode pointers, so
-     * we can only touch the arm selected by @op_type. Copying both arms
+     * we can only touch the arm selected by @mode. Copying both arms
      * would (a) silently overwrite the active arm with NULLs from the
      * inactive arm via the union overlap and (b) lie about ownership. */
-    cb_args.op_type  = args->op_type;
+    cb_args.mode  = args->mode;
     cb_args.ct_store = ct_store;
-    switch (args->op_type) {
-    case SAVE_IPS_OP:
+    switch (args->mode) {
+    case SAVE_IP_MODE:
         cb_args.ips_migrated = args->ips_migrated;
         cb_args.ips_on_host  = args->ips_on_host;
         break;
-    case SAVE_PORT_ZONE_OP:
+    case SAVE_ZONE_MODE:
         cb_args.zones_migrated = args->zones_migrated;
         cb_args.zones_on_host  = args->zones_on_host;
+        break;
+    default:
         break;
     }
 
@@ -949,9 +984,9 @@ _delete_ct_entries(struct nfct_handle *handle, struct ct_delete_args *args)
         goto finish;
     }
 
-    LOG(INFO, "%s: starting conntrack entry delete (op_type=%s). "
+    LOG(INFO, "%s: starting conntrack entry delete (mode=%s). "
         "Entries to delete %d", __func__,
-        convert_save_mode_op_type_to_string(args->op_type),
+        convert_op_mode_to_string(args->mode),
         g_hash_table_size(cb_args.ct_store));
 
     failed = success = 0;
@@ -966,9 +1001,9 @@ _delete_ct_entries(struct nfct_handle *handle, struct ct_delete_args *args)
         }
     }
 
-    LOG(INFO, "%s: Finished conntrack entry delete (op_type=%s). "
+    LOG(INFO, "%s: Finished conntrack entry delete (mode=%s). "
         "Success: %d, Failed: %d", __func__,
-        convert_save_mode_op_type_to_string(args->op_type), success, failed);
+        convert_op_mode_to_string(args->mode), success, failed);
 
 finish:
     if (ct_store != NULL) {
@@ -1010,8 +1045,8 @@ delete_ct_entries(void *data)
 
     ct_del_args = data;
 
-    LOG(INFO, "%s: Starting conntrack delete thread (op_type=%s)", __func__,
-        convert_save_mode_op_type_to_string(ct_del_args->op_type));
+    LOG(INFO, "%s: Starting conntrack delete thread (mode=%s)", __func__,
+        convert_op_mode_to_string(ct_del_args->mode));
     LOG(INFO, "%s: waiting on clear condition.", __func__);
     pthread_mutex_lock(&ct_del_args->mutex);
     while (!ct_del_args->clear_called) {
@@ -1019,8 +1054,11 @@ delete_ct_entries(void *data)
     }
     LOG(INFO, "%s: thread woke up", __func__);
 
-    if (ct_del_args->clear_failed) {
-        LOG(WARNING, "%s: Clear payload was invalid; skipping delete.",
+    if ((ct_del_args->mode == SAVE_IP_MODE &&
+         ct_del_args->ips_on_host == NULL) ||
+        (ct_del_args->mode == SAVE_ZONE_MODE &&
+         ct_del_args->zones_on_host == NULL)) {
+        LOG(WARNING, "%s: Clear payload was unusable; skipping delete.",
             __func__);
         goto unlock;
     }

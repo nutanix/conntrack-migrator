@@ -24,26 +24,26 @@
 #include "data_template.h"
 
 /**
- * Allocate a data_template for @op_type.
- * - SAVE_IPS_OP uses CT_ATTR_V1_NUM_BITS (v1.0 / IP-mode schema).
- * - SAVE_PORT_ZONE_OP uses CT_ATTR_MAX.
+ * Allocate a data_template for @mode.
+ * - SAVE_IP_MODE uses CT_ATTR_V1_NUM_BITS (v1.0 / IP-mode schema).
+ * - SAVE_ZONE_MODE uses CT_ATTR_MAX.
  * - Allocation failure exits the process.
  *
  * Args:
- *   @op_type SAVE sub-mode.
+ *   @mode SAVE mode (SAVE_IP_MODE or SAVE_ZONE_MODE).
  *
  * Returns:
  *   New template. Caller frees it with data_template_destroy().
  */
 struct data_template *
-data_template_new(enum save_mode_op_type op_type)
+data_template_new(enum op_mode mode)
 {
     struct data_template *data_tmpl;
     int i;
     uint8_t num_bits;
 
-    num_bits = (op_type == SAVE_IPS_OP) ? CT_ATTR_V1_NUM_BITS
-                                        : CT_ATTR_MAX;
+    num_bits = (mode == SAVE_IP_MODE) ? CT_ATTR_V1_NUM_BITS
+                                      : CT_ATTR_MAX;
 
     data_tmpl = g_malloc0(sizeof(struct data_template));
     data_tmpl->num_bits = num_bits;

@@ -53,7 +53,7 @@ START_TEST(test_data_template_new)
     int i;
 
     /* IP mode advertises only the v1.0 schema. */
-    tmpl = data_template_new(SAVE_IPS_OP);
+    tmpl = data_template_new(SAVE_IP_MODE);
     ck_assert(tmpl != NULL);
     ck_assert(tmpl->num_bits == CT_ATTR_V1_NUM_BITS);
     ck_assert(tmpl->payload_size == CT_ATTR_V1_NUM_BITS * UINT8_T_SIZE);
@@ -64,7 +64,7 @@ START_TEST(test_data_template_new)
     data_template_destroy(tmpl);
 
     /* Zone mode advertises every slot, including NAT'd-reply slots. */
-    tmpl = data_template_new(SAVE_PORT_ZONE_OP);
+    tmpl = data_template_new(SAVE_ZONE_MODE);
     ck_assert(tmpl != NULL);
     ck_assert(tmpl->num_bits == CT_ATTR_MAX);
     ck_assert(tmpl->payload_size == CT_ATTR_MAX * UINT8_T_SIZE);
@@ -80,12 +80,12 @@ START_TEST(test_data_template_destroy)
 {
     struct data_template *tmpl;
 
-    tmpl = data_template_new(SAVE_IPS_OP);
+    tmpl = data_template_new(SAVE_IP_MODE);
 
     /* Test 1: Destroying IP mode template with payload does not cause core-dump */
     data_template_destroy(tmpl);
 
-    tmpl = data_template_new(SAVE_PORT_ZONE_OP);
+    tmpl = data_template_new(SAVE_ZONE_MODE);
 
     /* Test 2: Destroying zone mode template with payload does not cause core-dump */
     data_template_destroy(tmpl);

@@ -78,16 +78,11 @@
  * Filled by check_args() before the double fork and read by dmain()
  * in the grandchild.
  *
- * @mode is one of LOAD_IP / SAVE_IP / SAVE_ZONE / LOAD_ZONE.
- * save_op_type / load_op_type are filled once from @mode for lower layers.
+ * @mode is one of LOAD_IP / SAVE_IP / LOAD_ZONE / SAVE_ZONE.
  * @num_entries is the IP or target count. 0 means no IPv4 NICs (SAVE_IP).
  */
 struct cli_mode_config {
     enum op_mode mode;
-    union {
-        enum save_mode_op_type save_op_type;
-        enum load_mode_op_type load_op_type;
-    };
     int num_entries;
     /* LOAD_ZONE only: old_zone -> new_zone. NULL otherwise. */
     GHashTable *src_dst_zone_map;
@@ -95,21 +90,13 @@ struct cli_mode_config {
 
 const char *lmct_config_path = "/etc/lmct_config";
 
-const char *mode_to_string[] = {
-    [LOAD_IP_MODE] = "LOAD_IP",
-    [SAVE_IP_MODE] = "SAVE_IP",
-    [LOAD_ZONE_MODE] = "LOAD_ZONE",
-    [SAVE_ZONE_MODE] = "SAVE_ZONE"
-};
-
 struct ct_delete_args ct_del_args = {
-    .op_type = SAVE_IPS_OP,       /* overwritten in start_in_save_*_mode */
+    .mode = SAVE_IP_MODE,       /* overwritten in start_in_save_*_mode */
     /* Only the active union arm is named;
      * The other arm are zero-initialised by the {0} default. */
     .ips_migrated = NULL,
     .ips_on_host = NULL,
     .clear_called = false,
-    .clear_failed = false,
     .mutex = PTHREAD_MUTEX_INITIALIZER,
     .clear_called_cond = PTHREAD_COND_INITIALIZER
 };
@@ -209,8 +196,8 @@ pthread_wrapper_ct_events(void *data)
     int bind_ret;
 
     targs = (struct ct_events_targs *) data;
-    LOG(INFO, "%s: Starting conntrack events thread. op_type=%s is_src=%d",
-        __func__, convert_save_mode_op_type_to_string(targs->save_config->op_type),
+    LOG(INFO, "%s: Starting conntrack events thread. mode=%s is_src=%d",
+        __func__, convert_op_mode_to_string(targs->save_config->mode),
         targs->is_src);
 
     nl = mnl_socket_open(NETLINK_NETFILTER);
@@ -237,8 +224,8 @@ pthread_wrapper_ct_events(void *data)
                                 targs->is_src, targs->stop_flag);
     mnl_socket_close(nl);
 
-    LOG(INFO, "%s: Finished conntrack events thread. op_type=%s is_src=%d",
-        __func__, convert_save_mode_op_type_to_string(targs->save_config->op_type),
+    LOG(INFO, "%s: Finished conntrack events thread. mode=%s is_src=%d",
+        __func__, convert_op_mode_to_string(targs->save_config->mode),
         targs->is_src);
 
     return NULL;
@@ -361,6 +348,13 @@ wake_and_join_delete_thread(void)
 /**
  * SAVE_IP path: src+dst event threads, then dump.
  * - No IPs, or more than 127 IPs: return 0 and start nothing.
+ *
+ * Args:
+ *   @save_config SAVE-mode config (mode-aware) used to filter CT entries.
+ *   @stop_flag   shared stop flag.
+ *
+ * Returns:
+ *   0 on success, -1 if the thread creation fails.
  */
 static int
 start_in_save_ip_mode(struct save_mode_config *save_config, bool *stop_flag)
@@ -381,7 +375,7 @@ start_in_save_ip_mode(struct save_mode_config *save_config, bool *stop_flag)
         return 0;
     }
 
-    ct_del_args.op_type = SAVE_IPS_OP;
+    ct_del_args.mode = SAVE_IP_MODE;
     ct_del_args.ips_migrated = save_config->ips_to_migrate;
     if (create_delete_thread() != 0) {
         return -1;
@@ -427,6 +421,13 @@ cleanup_delete_thread:
 /**
  * SAVE_ZONE path: one zone event thread, then dump.
  * - No zones: return 0 and start nothing.
+ *
+ * Args:
+ *   @save_config SAVE-mode config (mode-aware) used to filter CT entries.
+ *   @stop_flag   shared stop flag.
+ *
+ * Returns:
+ *   0 on success, -1 if the thread creation fails.
  */
 static int
 start_in_save_zone_mode(struct save_mode_config *save_config, bool *stop_flag)
@@ -440,7 +441,7 @@ start_in_save_zone_mode(struct save_mode_config *save_config, bool *stop_flag)
         return 0;
     }
 
-    ct_del_args.op_type = SAVE_PORT_ZONE_OP;
+    ct_del_args.mode = SAVE_ZONE_MODE;
     ct_del_args.zones_migrated = save_config->zones_to_migrate;
     if (create_delete_thread() != 0) {
         return -1;
@@ -546,7 +547,7 @@ create_zones_ht_from_args(const char *const argv[], int n_entries)
 }
 
 /**
- * Checks mode is one of 1..4.
+ * Checks mode is one of 1,2,3,4.
  */
 static void
 check_mode(int mode)
@@ -619,39 +620,42 @@ build_load_zone_config(const struct cli_mode_config *cli)
 /**
  * Fill the dbus args and start the dbus thread.
  * - LOAD_IP / LOAD_ZONE build load_config. SAVE leaves it NULL.
+ *
+ * Args:
+ *   @args        D-Bus server arguments.
+ *   @cli         CLI mode configuration.
+ *   @helper_id   Helper ID.
+ *   @stop_flag   Stop flag.
+ *
+ * Returns:
+ *   0 on success, -1 on failure.
  */
 static int
 start_dbus_server(struct dbus_targs *args, const struct cli_mode_config *cli,
-                  const char *helper_id, bool *stop_flag, bool *loop_mu_inited)
+                  const char *helper_id, bool *stop_flag)
 {
     int ret;
 
     args->helper_id = helper_id;
     args->stop_flag = stop_flag;
     args->mode = cli->mode;
-    args->save_op_type = is_save_mode(cli->mode) ? cli->save_op_type
-                                                 : SAVE_IPS_OP;
     args->load_config = NULL;
-    args->loop = NULL;
-    args->should_quit = false;
 
-    ret = pthread_mutex_init(&args->loop_mu, NULL);
-    if (ret != 0) {
-        LOG(ERROR, "%s: failed to init loop_mu: %s", __func__, strerror(ret));
-        return EAGAIN;
-    }
-    *loop_mu_inited = true;
-
-    if (cli->mode == LOAD_IP_MODE) {
+    switch (cli->mode) {
+    case LOAD_IP_MODE:
         args->load_config = build_load_ip_config();
         if (args->load_config == NULL) {
             return EINVAL;
         }
-    } else if (cli->mode == LOAD_ZONE_MODE) {
+        break;
+    case LOAD_ZONE_MODE:
         args->load_config = build_load_zone_config(cli);
         if (args->load_config == NULL) {
             return EINVAL;
         }
+        break;
+    default:
+        break;
     }
 
     ret = pthread_create(&args->tid, NULL, dbus_server_init, args);
@@ -671,7 +675,7 @@ start_dbus_server(struct dbus_targs *args, const struct cli_mode_config *cli,
  *   @argc num of arguments to the application.
  *   @argv string argument list.
  *   @cli  parsed CLI bundle populated by check_args() before the
- *         daemon was forked. Mode, sub-op_type, and num_entries are read
+ *         daemon was forked. Mode, sub-mode, and num_entries are read
  *         directly from here instead of re-walking argv. fork() copies
  *         the entire address space (including the parent's stack frame),
  *         so the pointer is valid in the grandchild.
@@ -690,7 +694,6 @@ dmain(int argc, const char *const argv[], const struct cli_mode_config *cli)
     bool stop_flag = false;
     bool log_open = false;
     bool dbus_started = false;
-    bool loop_mu_inited = false;
     struct dbus_targs dbus_server_args = {0};
     struct save_mode_config *save_config = NULL;
 
@@ -712,7 +715,8 @@ dmain(int argc, const char *const argv[], const struct cli_mode_config *cli)
     set_log_level(lmct_conf.log_lvl);
 
     dbus_address = getenv("DBUS_SYSTEM_BUS_ADDRESS");
-    LOG(INFO, "%s: Starting in mode %s", __func__, mode_to_string[cli->mode]);
+    LOG(INFO, "%s: Starting in mode %s", __func__,
+        convert_op_mode_to_string(cli->mode));
     LOG(INFO, "%s: dbus address %s", __func__,
         dbus_address != NULL ? dbus_address : "(unset)");
     LOG(INFO, "%s: helper id: %s", __func__, helper_id);
@@ -726,15 +730,14 @@ dmain(int argc, const char *const argv[], const struct cli_mode_config *cli)
         goto cleanup;
     }
 
-    ret = start_dbus_server(&dbus_server_args, cli, helper_id, &stop_flag,
-                            &loop_mu_inited);
+    ret = start_dbus_server(&dbus_server_args, cli, helper_id, &stop_flag);
     if (ret != 0) {
         rc = ret;
         goto cleanup;
     }
     dbus_started = true;
-
-    if (cli->mode == SAVE_IP_MODE) {
+    switch (cli->mode) {
+    case SAVE_IP_MODE:
         save_config = build_save_ip_config(argv, cli);
         if (save_config == NULL) {
             rc = EINVAL;
@@ -743,7 +746,8 @@ dmain(int argc, const char *const argv[], const struct cli_mode_config *cli)
         if (start_in_save_ip_mode(save_config, &stop_flag) != 0) {
             rc = EAGAIN;
         }
-    } else if (cli->mode == SAVE_ZONE_MODE) {
+        break;
+    case SAVE_ZONE_MODE:
         save_config = build_save_zone_config(argv, cli);
         if (save_config == NULL) {
             rc = EINVAL;
@@ -752,15 +756,16 @@ dmain(int argc, const char *const argv[], const struct cli_mode_config *cli)
         if (start_in_save_zone_mode(save_config, &stop_flag) != 0) {
             rc = EAGAIN;
         }
+        break;
+    default:
+        break;
     }
 
 cleanup:
     stop_flag = true;
 
+    /* TODO: request a D-Bus loop quit before joining on error paths. */
     if (dbus_started) {
-        if (rc != 0) {
-            dbus_server_request_quit(&dbus_server_args);
-        }
         pthread_join(dbus_server_args.tid, NULL);
     }
     if (save_config != NULL) {
@@ -768,9 +773,6 @@ cleanup:
     }
     if (dbus_server_args.load_config != NULL) {
         destroy_load_mode_config(dbus_server_args.load_config);
-    }
-    if (loop_mu_inited) {
-        pthread_mutex_destroy(&dbus_server_args.loop_mu);
     }
     if (conn_store != NULL) {
         conntrack_store_destroy(conn_store);
@@ -1069,7 +1071,7 @@ check_load_zone_cli_args(int argc, const char *const argv[],
  * 3. Mode is valid (LOAD_IP / SAVE_IP / LOAD_ZONE / SAVE_ZONE).
  * 4. Per-mode argument shape and per-entry content.
  *
- * On success populates @out with the validated (mode, sub-op_type) pair.
+ * On success populates @out with the validated mode and mode-specific fields.
  * On any failure errx() exits the process.
  *
  * Args:
@@ -1103,20 +1105,16 @@ check_args(int argc, const char *const argv[], struct cli_mode_config *out)
 
     switch (out->mode) {
     case LOAD_IP_MODE:
-        out->load_op_type = LOAD_IPS_OP;
         check_load_ip_cli_args(argc, &out->num_entries);
         break;
     case SAVE_IP_MODE:
-        out->save_op_type = SAVE_IPS_OP;
         check_save_ip_cli_args(argc, argv, &out->num_entries);
         break;
     case LOAD_ZONE_MODE:
-        out->load_op_type = LOAD_PORT_ZONE_OP;
         check_load_zone_cli_args(argc, argv, &out->num_entries,
                              &out->src_dst_zone_map);
         break;
     case SAVE_ZONE_MODE:
-        out->save_op_type = SAVE_PORT_ZONE_OP;
         check_save_zone_cli_args(argc, argv, &out->num_entries);
         break;
     }

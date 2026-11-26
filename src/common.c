@@ -34,21 +34,41 @@
 #define PORT_UUID_PREFIX_LEN (sizeof(PORT_UUID_PREFIX) - 1)
 
 /**
- * Name for a SAVE sub-mode.
- * - IPS or PORT_ZONE. Unknown values return "UNKNOWN".
+ * True for SAVE_IP_MODE and SAVE_ZONE_MODE.
+ */
+bool
+is_save_mode(enum op_mode mode)
+{
+    return mode == SAVE_IP_MODE || mode == SAVE_ZONE_MODE;
+}
+
+/**
+ * True for LOAD_IP_MODE and LOAD_ZONE_MODE.
+ */
+bool
+is_load_mode(enum op_mode mode)
+{
+    return mode == LOAD_IP_MODE || mode == LOAD_ZONE_MODE;
+}
+
+/**
+ * Name for an op_mode value.
+ * - Unknown values return "UNKNOWN".
  *
  * Args:
- *   @op_type SAVE sub-mode.
+ *   @mode CLI / runtime mode.
  *
  * Returns:
  *   Static string. Do not free.
  */
 const char *
-convert_save_mode_op_type_to_string(enum save_mode_op_type op_type)
+convert_op_mode_to_string(enum op_mode mode)
 {
-    switch (op_type) {
-    case SAVE_IPS_OP:        return "IPS";
-    case SAVE_PORT_ZONE_OP:  return "PORT_ZONE";
+    switch (mode) {
+    case LOAD_IP_MODE:   return "LOAD_IP";
+    case SAVE_IP_MODE:   return "SAVE_IP";
+    case LOAD_ZONE_MODE: return "LOAD_ZONE";
+    case SAVE_ZONE_MODE: return "SAVE_ZONE";
     }
     return "UNKNOWN";
 }
@@ -397,7 +417,7 @@ create_save_mode_config_for_ip_mode(GHashTable *ips_to_migrate)
     }
 
     save_config = g_malloc0(sizeof(*save_config));
-    save_config->op_type = SAVE_IPS_OP;
+    save_config->mode = SAVE_IP_MODE;
     save_config->ips_to_migrate = ips_to_migrate;
     return save_config;
 }
@@ -426,7 +446,7 @@ create_save_mode_config_for_port_zone_mode(GHashTable *zones)
     }
 
     zone_based_save_config = g_malloc0(sizeof(*zone_based_save_config));
-    zone_based_save_config->op_type = SAVE_PORT_ZONE_OP;
+    zone_based_save_config->mode = SAVE_ZONE_MODE;
     zone_based_save_config->zones_to_migrate = zones;
     return zone_based_save_config;
 }
@@ -447,19 +467,21 @@ destroy_save_mode_config(struct save_mode_config *save_config)
     }
 
     /* The two pointers overlay the same memory now, so checking both
-     * blindly would double-free the active arm. Dispatch on @op_type. */
-    switch (save_config->op_type) {
-    case SAVE_IPS_OP:
+     * blindly would double-free the active arm. Dispatch on @mode. */
+    switch (save_config->mode) {
+    case SAVE_IP_MODE:
         if (save_config->ips_to_migrate != NULL) {
             g_hash_table_destroy(save_config->ips_to_migrate);
             save_config->ips_to_migrate = NULL;
         }
         break;
-    case SAVE_PORT_ZONE_OP:
+    case SAVE_ZONE_MODE:
         if (save_config->zones_to_migrate != NULL) {
             g_hash_table_destroy(save_config->zones_to_migrate);
             save_config->zones_to_migrate = NULL;
         }
+        break;
+    default:
         break;
     }
 
@@ -471,7 +493,7 @@ destroy_save_mode_config(struct save_mode_config *save_config)
  *
  * IP based LOAD carries no zone information on the wire and needs no
  * rewrite, so src_dst_zone_map is left NULL. apply_zone_rewrite() in
- * dbus_server.c short-circuits when op_type is LOAD_IPS_OP.
+ * dbus_server.c short-circuits when mode is LOAD_IP_MODE.
  *
  * Returns:
  *   pointer to the bundle. Process aborts on allocation failure.
@@ -482,7 +504,7 @@ create_load_mode_config_for_ip_mode(void)
     struct load_mode_config *load_config;
 
     load_config = g_malloc0(sizeof(*load_config));
-    load_config->op_type = LOAD_IPS_OP;
+    load_config->mode = LOAD_IP_MODE;
     return load_config;
 }
 
@@ -517,7 +539,7 @@ create_load_mode_config_for_port_zone_mode(GHashTable *src_dst_zone_map)
     }
 
     zone_based_load_config = g_malloc0(sizeof(*zone_based_load_config));
-    zone_based_load_config->op_type = LOAD_PORT_ZONE_OP;
+    zone_based_load_config->mode = LOAD_ZONE_MODE;
     zone_based_load_config->src_dst_zone_map = src_dst_zone_map;
     return zone_based_load_config;
 }

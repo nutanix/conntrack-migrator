@@ -32,10 +32,10 @@
 #include "conntrack.h"
 
 struct ct_delete_args ct_del_args = {
+    .mode = SAVE_IP_MODE,
     .ips_migrated = NULL,
     .ips_on_host = NULL,
     .clear_called = false,
-    .clear_failed = false,
     .mutex = PTHREAD_MUTEX_INITIALIZER,
     .clear_called_cond = PTHREAD_COND_INITIALIZER
 };
@@ -52,17 +52,28 @@ int load_size = 0;
 int fail_netlink = false;
 
 // --- hooks used by the zone-mode coverage below ---
-static enum save_mode_op_type last_save_op_type;        // captured in data_template_new
+static enum op_mode last_save_mode;        // captured in data_template_new
 int last_appended_zone = -1;                            // captured in append_ct_to_batch (-1 = never)
 bool load_zone_enabled = false;                         // make unmarshal stamp ATTR_ZONE
 uint16_t load_zone = 0;
-enum save_mode_op_type next_save_op_type = SAVE_IPS_OP; // dbus_targs.save_op_type for the next thread
 struct load_mode_config *next_load_config = NULL;       // dbus_targs.load_config for the next thread
 
-struct data_template *
-data_template_new(enum save_mode_op_type op_type)
+bool
+is_save_mode(enum op_mode mode)
 {
-    last_save_op_type = op_type;
+    return mode == SAVE_IP_MODE || mode == SAVE_ZONE_MODE;
+}
+
+bool
+is_load_mode(enum op_mode mode)
+{
+    return mode == LOAD_IP_MODE || mode == LOAD_ZONE_MODE;
+}
+
+struct data_template *
+data_template_new(enum op_mode mode)
+{
+    last_save_mode = mode;
     return NULL;
 }
 
@@ -96,9 +107,15 @@ create_hashtable_from_port_zone_pairs(const char *port_zone_strv[],
 }
 
 const char *
-convert_save_mode_op_type_to_string(enum save_mode_op_type op_type)
+convert_op_mode_to_string(enum op_mode mode)
 {
-    return op_type == SAVE_IPS_OP ? "ips" : "port_zone";
+    switch (mode) {
+    case LOAD_IP_MODE:   return "LOAD_IP";
+    case SAVE_IP_MODE:   return "SAVE_IP";
+    case LOAD_ZONE_MODE: return "LOAD_ZONE";
+    case SAVE_ZONE_MODE: return "SAVE_ZONE";
+    }
+    return "UNKNOWN";
 }
 
 // This is used in save ipc only.
@@ -358,11 +375,7 @@ start_dbus_targs(const char *helper_id, int mode, bool *stop_flag)
     args->helper_id = helper_id;
     args->stop_flag = stop_flag;
     args->mode = mode;
-    args->save_op_type = next_save_op_type;
     args->load_config = next_load_config;
-    args->should_quit = false;
-    args->loop = NULL;
-    pthread_mutex_init(&args->loop_mu, NULL);
 
     ret = pthread_create(&args->tid, NULL, dbus_server_init, args);
     ck_assert_msg(ret == 0, "Failed to create dbus thread. %s",
@@ -377,49 +390,6 @@ create_dbus_thread(const char *helper_id, int mode, bool *stop_flag)
     return start_dbus_targs(helper_id, mode, stop_flag)->tid;
 }
 //////////////////////////////////////////////////////////////////////////////
-
-START_TEST(test_request_quit_null)
-{
-    dbus_server_request_quit(NULL);
-}
-END_TEST
-
-START_TEST(test_request_quit_before_loop)
-{
-    struct dbus_targs args;
-    bool stop_flag = false;
-
-    memset(&args, 0, sizeof(args));
-    args.stop_flag = &stop_flag;
-    args.should_quit = false;
-    args.loop = NULL;
-    pthread_mutex_init(&args.loop_mu, NULL);
-
-    dbus_server_request_quit(&args);
-
-    ck_assert(args.should_quit == true);
-    ck_assert(args.loop == NULL);
-
-    pthread_mutex_destroy(&args.loop_mu);
-}
-END_TEST
-
-START_TEST(test_request_quit_stops_dbus_thread)
-{
-    bool stop_flag = false;
-    struct dbus_targs *args;
-
-    args = start_dbus_targs("helper_test_quit", SAVE_IP_MODE, &stop_flag);
-    dbus_server_request_quit(args);
-    pthread_join(args->tid, NULL);
-
-    ck_assert(stop_flag == true);
-    ck_assert(args->should_quit == true);
-
-    pthread_mutex_destroy(&args->loop_mu);
-    g_free(args);
-}
-END_TEST
 
 START_TEST(test_src_save_pass_clear_fail)
 {
@@ -449,17 +419,16 @@ START_TEST(test_src_save_pass_clear_fail)
     ck_assert_msg(strcmp("save", ret->data) == 0,
                   "expected: save, got: %s\n", ret->data);
 
-    // call clear — parse mock fails; server returns InvalidArgs
+    // call clear — parse mock fails; Clear remains best effort
     ct_del_args.clear_called = false;
-    ct_del_args.clear_failed = false;
     proxy = get_lmct_mgmt_proxy(client);
     GStrv ips = g_new(char *, 2);
     ips[0] = g_strdup("1.2.3.4");
     ips[1] = NULL;
     fail_clear = true;
-    call_clear_for_test(proxy, ips, false);
-    ck_assert(ct_del_args.clear_called == true);
-    ck_assert(ct_del_args.clear_failed == true);
+    call_clear_for_test(proxy, ips, true);
+    ck_assert(ct_del_args.clear_called == false);
+    ck_assert(ct_del_args.ips_on_host == NULL);
 
     pthread_join(tid, NULL);
 }
@@ -490,17 +459,16 @@ START_TEST(test_src_save_fail_clear_fail)
     ck_assert(ret->data != NULL);
     ck_assert(ret->size != 0);
 
-    // call clear — parse mock fails; server returns InvalidArgs
+    // call clear — parse mock fails; Clear remains best effort
     ct_del_args.clear_called = false;
-    ct_del_args.clear_failed = false;
     proxy = get_lmct_mgmt_proxy(client);
     GStrv ips = g_new(char *, 2);
     ips[0] = g_strdup("1.2.3.4");
     ips[1] = NULL;
     fail_clear = true;
-    call_clear_for_test(proxy, ips, false);
-    ck_assert(ct_del_args.clear_called == true);
-    ck_assert(ct_del_args.clear_failed == true);
+    call_clear_for_test(proxy, ips, true);
+    ck_assert(ct_del_args.clear_called == false);
+    ck_assert(ct_del_args.ips_on_host == NULL);
 
     pthread_join(tid, NULL);
 }
@@ -573,7 +541,7 @@ START_TEST(test_src_save_pass_clear_pass)
     ck_assert(ret->size != 0);
     ck_assert_msg(strcmp("save", ret->data) == 0,
                   "expected: save, got: %s\n", ret->data);
-    ck_assert(last_save_op_type == SAVE_IPS_OP); // on_save forwarded IP mode
+    ck_assert(last_save_mode == SAVE_IP_MODE); // on_save forwarded IP mode
 
     // prepare ct_del_args
     ct_del_args.clear_called = false;
@@ -683,20 +651,18 @@ START_TEST(test_src_save_zone_pass)
 
     client = create_client(address);
 
-    next_save_op_type = SAVE_PORT_ZONE_OP;   // configure zone-mode SAVE
     pthread_t tid = create_dbus_thread(helper_id, SAVE_ZONE_MODE, &stop_flag);
-    next_save_op_type = SAVE_IPS_OP;          // restore default for other tests
     sleep(2);
 
     proxy = get_dbus_vmstate_proxy(client);
     fail_marshal = false;
-    last_save_op_type = SAVE_IPS_OP;
+    last_save_mode = SAVE_IP_MODE;
     ret = call_save_for_test(proxy);
     ck_assert(ret->data != NULL);
-    ck_assert(last_save_op_type == SAVE_PORT_ZONE_OP); // on_save threaded zone mode
+    ck_assert(last_save_mode == SAVE_ZONE_MODE); // on_save threaded zone mode
 
     // Drive a zone-mode Clear so the server loop quits and we can join.
-    ct_del_args.op_type = SAVE_PORT_ZONE_OP;
+    ct_del_args.mode = SAVE_ZONE_MODE;
     proxy = get_lmct_mgmt_proxy(client);
     GStrv pz = g_new(char *, 3);
     pz[0] = g_strdup("port-uuid-1");
@@ -704,7 +670,7 @@ START_TEST(test_src_save_zone_pass)
     pz[2] = NULL;
     fail_clear = false;
     call_clear_for_test(proxy, pz, true);
-    ct_del_args.op_type = SAVE_IPS_OP;  // restore default for other tests
+    ct_del_args.mode = SAVE_IP_MODE;  // restore default for other tests
 
     pthread_join(tid, NULL);
 }
@@ -722,7 +688,7 @@ START_TEST(test_src_clear_zone_pass)
     pthread_t tid = create_dbus_thread(helper_id, SAVE_ZONE_MODE, &stop_flag);
     sleep(2);
 
-    ct_del_args.op_type = SAVE_PORT_ZONE_OP;   // select zone clear path
+    ct_del_args.mode = SAVE_ZONE_MODE;   // select zone clear path
     ct_del_args.clear_called = false;
 
     proxy = get_lmct_mgmt_proxy(client);
@@ -737,7 +703,7 @@ START_TEST(test_src_clear_zone_pass)
     ck_assert(ct_del_args.clear_called == true);
     ck_assert(ct_del_args.zones_on_host != NULL);
 
-    ct_del_args.op_type = SAVE_IPS_OP;         // restore for other tests
+    ct_del_args.mode = SAVE_IP_MODE;         // restore for other tests
     pthread_join(tid, NULL);
 }
 END_TEST
@@ -754,9 +720,8 @@ START_TEST(test_src_clear_zone_fail)
     pthread_t tid = create_dbus_thread(helper_id, SAVE_ZONE_MODE, &stop_flag);
     sleep(2);
 
-    ct_del_args.op_type = SAVE_PORT_ZONE_OP;
+    ct_del_args.mode = SAVE_ZONE_MODE;
     ct_del_args.clear_called = false;
-    ct_del_args.clear_failed = false;
 
     proxy = get_lmct_mgmt_proxy(client);
     GStrv pz = g_new(char *, 2);               // odd length (1 entry) -> rejected
@@ -764,13 +729,13 @@ START_TEST(test_src_clear_zone_fail)
     pz[1] = NULL;
 
     fail_clear = false;
-    call_clear_for_test(proxy, pz, false);
+    call_clear_for_test(proxy, pz, true);
 
-    // fail_on_clear wakes the delete thread but skips destroy
-    ck_assert(ct_del_args.clear_called == true);
-    ck_assert(ct_del_args.clear_failed == true);
+    // Invalid Clear completes without waking the delete thread.
+    ck_assert(ct_del_args.clear_called == false);
+    ck_assert(ct_del_args.zones_on_host == NULL);
 
-    ct_del_args.op_type = SAVE_IPS_OP;
+    ct_del_args.mode = SAVE_IP_MODE;
     pthread_join(tid, NULL);
 }
 END_TEST
@@ -787,7 +752,7 @@ START_TEST(test_dst_load_zone_pass)
 
     // zone-mode LOAD config: old_zone 5 -> new_zone 10
     struct load_mode_config zone_cfg;
-    zone_cfg.op_type = LOAD_PORT_ZONE_OP;
+    zone_cfg.mode = LOAD_ZONE_MODE;
     zone_cfg.src_dst_zone_map = g_hash_table_new(g_direct_hash, g_direct_equal);
     g_hash_table_insert(zone_cfg.src_dst_zone_map,
                         GUINT_TO_POINTER(5u), GUINT_TO_POINTER(10u));
@@ -829,7 +794,7 @@ START_TEST(test_dst_load_zone_drop)
 
     // zone-mode LOAD config with an EMPTY map: entry's zone won't be found
     struct load_mode_config zone_cfg;
-    zone_cfg.op_type = LOAD_PORT_ZONE_OP;
+    zone_cfg.mode = LOAD_ZONE_MODE;
     zone_cfg.src_dst_zone_map = g_hash_table_new(g_direct_hash, g_direct_equal);
 
     client = create_client(address);
@@ -869,9 +834,6 @@ dbus_server_suite(void)
     tc_core = tcase_create("Core");
     tcase_set_timeout(tc_core, 120);
 
-    tcase_add_test(tc_core, test_request_quit_null);
-    tcase_add_test(tc_core, test_request_quit_before_loop);
-    tcase_add_test(tc_core, test_request_quit_stops_dbus_thread);
     tcase_add_test(tc_core, test_src_save_pass_clear_fail);
     tcase_add_test(tc_core, test_src_save_fail_clear_fail);
     tcase_add_test(tc_core, test_src_save_fail_clear_pass);
