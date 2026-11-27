@@ -25,9 +25,24 @@
  * successful migration.
  */
 struct ct_delete_args {
-    pthread_t tid;             // Represents the thread ID
-    GHashTable *ips_migrated;  // IP addresses migrated from this host
-    GHashTable *ips_on_host;   // IP addresses currently on this host
+    pthread_t tid;                   // Represents the thread ID
+    enum op_mode mode;               // Active SAVE mode; selects which arm
+                                     // of the union below is valid.
+
+    /* mode selects the valid arm of this union. */
+    union {
+        /* mode == SAVE_IP_MODE */
+        struct {
+            GHashTable *ips_migrated;  // IP addresses migrated from this host
+            GHashTable *ips_on_host;   // IP addresses currently on this host
+        };
+        /* mode == SAVE_ZONE_MODE */
+        struct {
+            GHashTable *zones_migrated; // CT zones migrated from this host
+            GHashTable *zones_on_host;  // CT zones currently owned by ports on this host
+        };
+    };
+
     bool clear_called;         // Flag to indicate if clear DBUS IPC is invoked
     pthread_mutex_t mutex;            // mutex for the condition var
     pthread_cond_t clear_called_cond; // Condition to wait until the clear IPC is called
