@@ -761,10 +761,14 @@ dmain(int argc, const char *const argv[], const struct cli_mode_config *cli)
         break;
     }
 
+
 cleanup:
+    if(rc != 0){
+        return rc;
+    }
+    
     stop_flag = true;
 
-    /* TODO: request a D-Bus loop quit before joining on error paths. */
     if (dbus_started) {
         pthread_join(dbus_server_args.tid, NULL);
     }
