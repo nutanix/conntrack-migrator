@@ -76,6 +76,12 @@ SAVE_ZONE, on the source hypervisor. Each entry is a port UUID and the CT zone o
 foo@bar:~$ DBUS_SYSTEM_BUS_ADDRESS=<dbus address> conntrack_migrator 4 <helper-id> <N> <port_uuid_1> <old_ct_zone_1> ... <port_uuid_N> <old_ct_zone_N>
 ```
 
+## Wire-format compatibility
+
+- IP-based migration continues to use the original 21-attribute wire format.
+- Zone-based migration uses a 25-attribute wire format to support
+  NAT'd entries. 
+
 ## Testing
 ### Requirements
 Check unit testing framework(https://libcheck.github.io/check/) is used for
@@ -104,9 +110,10 @@ foo@bar:~$ make build/tests/runner/test_common.out
 ### Unsupported features
 Following features are not yet supported:
  - Conntrack entries having IPv6 information will not be migrated.
- - Conntrack entries having zone information will not be migrated
-   since there is no guarantee that on the destination the same zone
-   will be allocated for the VM.
+ - Zone-based migration requires the zone-capable conntrack-migrator
+   version on both the source and destination hosts otherwise the migration
+   will not be supported.
+
 
 ## LICENSE
 Copyright 2021, Nutanix, Inc.
