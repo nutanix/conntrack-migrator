@@ -14,6 +14,15 @@ jobs:
       - name: Install dependencies
         run: |
           sudo apt install -y gcc libglib2.0-dev libmnl-dev libnetfilter-conntrack-dev check dbus
+      - name: Check zone filter support
+        run: |
+          dpkg-query -W -f='${Package} ${Version}\n' libnetfilter-conntrack-dev
+          printf '%s\n' \
+            '#include <libnetfilter_conntrack/libnetfilter_conntrack.h>' \
+            'int main(void) { struct nfct_filter *f = nfct_filter_create(); if (!f) return 1; nfct_filter_add_attr_u32(f, NFCT_FILTER_ZONE, 0); nfct_filter_destroy(f); return 0; }' \
+            | gcc -x c - -lnetfilter_conntrack -o /tmp/check_zone_filter
+          /tmp/check_zone_filter
+          echo "NFCT_FILTER_ZONE is supported"
       - name: Build
         run: |
           make all
@@ -30,6 +39,15 @@ jobs:
       - name: Install dependencies
         run: |
           dnf --enablerepo=powertools install -y make gcc glib2-devel libmnl-devel libnetfilter_conntrack-devel check dbus
+      - name: Check zone filter support
+        run: |
+          rpm -q --qf '%{NAME} %{VERSION}-%{RELEASE}.%{ARCH}\n' libnetfilter_conntrack-devel
+          printf '%s\n' \
+            '#include <libnetfilter_conntrack/libnetfilter_conntrack.h>' \
+            'int main(void) { struct nfct_filter *f = nfct_filter_create(); if (!f) return 1; nfct_filter_add_attr_u32(f, NFCT_FILTER_ZONE, 0); nfct_filter_destroy(f); return 0; }' \
+            | gcc -x c - -lnetfilter_conntrack -o /tmp/check_zone_filter
+          /tmp/check_zone_filter
+          echo "NFCT_FILTER_ZONE is supported"
       - name: Build
         run: |
           make all
