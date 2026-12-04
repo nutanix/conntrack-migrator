@@ -42,6 +42,7 @@ MAIN_SRCS := common.c \
 							dbus_server.c \
 							log.c \
 							lmct_config.c \
+							cli.c \
 							main.c
 
 DBUS_GENERATED := dbus_vmstate1.c dbus_vmstate1.h
@@ -61,6 +62,7 @@ MAIN_MOCK_SRCS := mock_log.c \
 									mock_conntrack_entry_print.c
 
 MAIN_TEST_SRCS := test_common.c \
+							test_cli.c \
 							test_conntrack_entry.c \
 							test_conntrack_store.c \
 							test_data_template.c \
