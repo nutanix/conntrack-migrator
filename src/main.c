@@ -58,6 +58,8 @@
 
 const char *lmct_config_path = "/etc/lmct_config";
 
+enum op_mode current_op_mode = SAVE_IP_MODE;
+
 struct ct_delete_args ct_del_args = {
     .mode = SAVE_IP_MODE,
     /* Only the active union arm is named;
@@ -640,6 +642,7 @@ main(int argc, char *argv[])
         dmain_config_destroy(&dmain_config);
         errx(EXIT_FAILURE, "Failed to build daemon configuration");
     }
+    current_op_mode = dmain_config.cli.mode;
 
     // Fork child
     child_pid = fork();

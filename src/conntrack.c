@@ -117,11 +117,6 @@ ct_get_migration_zone(const struct nf_conntrack *ct, uint16_t *out)
         LOG(ERROR, "%s: ct is NULL", __func__);
         return false;
     }
-    if (out == NULL) {
-        LOG(ERROR, "%s: out is NULL", __func__);
-        return false;
-    }
-
     if (nfct_attr_is_set(ct, ATTR_ZONE) > 0) {
         *out = nfct_get_attr_u16(ct, ATTR_ZONE);
         return true;
@@ -280,7 +275,7 @@ conntrack_dump_callback(enum nf_conntrack_msg_type type,
     }
 
     if (is_entry_useful) {
-        update_conntrack_store(conn_store, ct, type, save_config->mode);
+        update_conntrack_store(conn_store, ct, type);
     }
 
     return NFCT_CB_CONTINUE;
@@ -442,7 +437,7 @@ conntrack_events_callback(const struct nlmsghdr *nlh, void *data)
         break;
     }
 
-    update_conntrack_store(conn_store, ct, type, ctx->save_config->mode);
+    update_conntrack_store(conn_store, ct, type);
 
 out:
     nfct_destroy(ct);

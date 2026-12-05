@@ -59,7 +59,8 @@ CONNTRACK_MIGRATOR := $(BUILD_DIR)/conntrack_migrator
 TEST_DIR := tests
 
 MAIN_MOCK_SRCS := mock_log.c \
-									mock_conntrack_entry_print.c
+									mock_conntrack_entry_print.c \
+									mock_runtime.c
 
 MAIN_TEST_SRCS := test_common.c \
 							test_cli.c \

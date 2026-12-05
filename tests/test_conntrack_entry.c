@@ -152,7 +152,8 @@ START_TEST(test_conntrack_entry_from_nf_conntrack_without_label_tcp)
 
     /* IP mode: v1.0 slots present; zone-only reply slots are skipped to
      * keep the payload byte-identical to the ip-mode wire format. */
-    entry = conntrack_entry_from_nf_conntrack(ct, SAVE_IP_MODE);
+    current_op_mode = SAVE_IP_MODE;
+    entry = conntrack_entry_from_nf_conntrack(ct);
     ck_assert(entry != NULL);
 
     inet_aton("1.1.1.1", &inp);
@@ -172,7 +173,8 @@ START_TEST(test_conntrack_entry_from_nf_conntrack_without_label_tcp)
     conntrack_entry_destroy(entry);
 
     /* Zone mode: same v1.0 slots PLUS the NAT'd reply slots. */
-    entry = conntrack_entry_from_nf_conntrack(ct, SAVE_ZONE_MODE);
+    current_op_mode = SAVE_ZONE_MODE;
+    entry = conntrack_entry_from_nf_conntrack(ct);
     ck_assert(entry != NULL);
 
     inet_aton("1.1.1.1", &inp);
@@ -215,7 +217,8 @@ START_TEST(test_conntrack_entry_from_nf_conntrack_without_label_udp)
     nfct_set_attr_u16(ct, ATTR_PORT_DST, dst_port);
     nfct_set_attr_u32(ct, ATTR_TIMEOUT, timeout);
 
-    entry = conntrack_entry_from_nf_conntrack(ct, SAVE_IP_MODE);
+    current_op_mode = SAVE_IP_MODE;
+    entry = conntrack_entry_from_nf_conntrack(ct);
     ck_assert(entry != NULL);
 
     inet_aton("1.1.1.1", &inp);
@@ -254,7 +257,8 @@ START_TEST(test_conntrack_entry_from_nf_conntrack_without_label_icmp)
     nfct_set_attr_u8(ct, ATTR_ICMP_TYPE, type);
     nfct_set_attr_u32(ct, ATTR_TIMEOUT, timeout);
 
-    entry = conntrack_entry_from_nf_conntrack(ct, SAVE_IP_MODE);
+    current_op_mode = SAVE_IP_MODE;
+    entry = conntrack_entry_from_nf_conntrack(ct);
     ck_assert(entry != NULL);
 
     inet_aton("1.1.1.1", &inp);
@@ -304,7 +308,8 @@ START_TEST(test_conntrack_entry_from_nf_conntrack_with_label_tcp)
     nfct_set_attr_u32(ct, ATTR_TIMEOUT, timeout);
     nfct_set_attr(ct, ATTR_CONNLABELS, label);
 
-    entry = conntrack_entry_from_nf_conntrack(ct, SAVE_IP_MODE);
+    current_op_mode = SAVE_IP_MODE;
+    entry = conntrack_entry_from_nf_conntrack(ct);
     ck_assert(entry != NULL);
 
     inet_aton("1.1.1.1", &inp);
@@ -352,7 +357,8 @@ START_TEST(test_conntrack_entry_from_nf_conntrack_with_label_udp)
     nfct_set_attr_u32(ct, ATTR_TIMEOUT, timeout);
     nfct_set_attr(ct, ATTR_CONNLABELS, label);
 
-    entry = conntrack_entry_from_nf_conntrack(ct, SAVE_IP_MODE);
+    current_op_mode = SAVE_IP_MODE;
+    entry = conntrack_entry_from_nf_conntrack(ct);
     ck_assert(entry != NULL);
 
     inet_aton("1.1.1.1", &inp);
@@ -401,7 +407,8 @@ START_TEST(test_conntrack_entry_from_nf_conntrack_with_label_icmp)
     nfct_set_attr_u32(ct, ATTR_TIMEOUT, timeout);
     nfct_set_attr(ct, ATTR_CONNLABELS, label);
 
-    entry = conntrack_entry_from_nf_conntrack(ct, SAVE_IP_MODE);
+    current_op_mode = SAVE_IP_MODE;
+    entry = conntrack_entry_from_nf_conntrack(ct);
     ck_assert(entry != NULL);
 
     inet_aton("1.1.1.1", &inp);
@@ -446,7 +453,8 @@ START_TEST(test_get_conntrack_entry_from_update_attr_added)
     nfct_set_attr_u8(ct, ATTR_TCP_STATE, tcp_state);
     nfct_set_attr_u32(ct, ATTR_TIMEOUT, timeout);
 
-    entry = conntrack_entry_from_nf_conntrack(ct, SAVE_IP_MODE);
+    current_op_mode = SAVE_IP_MODE;
+    entry = conntrack_entry_from_nf_conntrack(ct);
     ck_assert(entry != NULL);
 
     updated_ct = nfct_clone(ct);
@@ -459,7 +467,7 @@ START_TEST(test_get_conntrack_entry_from_update_attr_added)
     nfct_bitmask_set_bit(label, 96);
     nfct_set_attr(updated_ct, ATTR_CONNLABELS, label);
 
-    updated_entry = get_conntrack_entry_from_update(entry, updated_ct, SAVE_IP_MODE);
+    updated_entry = get_conntrack_entry_from_update(entry, updated_ct);
     ck_assert(updated_entry != NULL);
 
     inet_aton("1.1.1.1", &inp);
@@ -503,13 +511,14 @@ START_TEST(test_get_conntrack_entry_from_update_attr_updated)
     nfct_set_attr_u8(ct, ATTR_TCP_STATE, tcp_state);
     nfct_set_attr_u32(ct, ATTR_TIMEOUT, timeout);
 
-    entry = conntrack_entry_from_nf_conntrack(ct, SAVE_IP_MODE);
+    current_op_mode = SAVE_IP_MODE;
+    entry = conntrack_entry_from_nf_conntrack(ct);
     ck_assert(entry != NULL);
 
     updated_ct = nfct_clone(ct);
     nfct_set_attr_u8(updated_ct, ATTR_TCP_STATE, new_tcp_state);
 
-    updated_entry = get_conntrack_entry_from_update(entry, updated_ct, SAVE_IP_MODE);
+    updated_entry = get_conntrack_entry_from_update(entry, updated_ct);
     ck_assert(updated_entry != NULL);
 
     inet_aton("1.1.1.1", &inp);
@@ -552,8 +561,10 @@ END_TEST
 START_TEST(test_conntrack_entry_from_nf_conntrack_null)
 {
     /* A NULL nf_conntrack must be rejected in both sub-modes. */
-    ck_assert(conntrack_entry_from_nf_conntrack(NULL, SAVE_IP_MODE) == NULL);
-    ck_assert(conntrack_entry_from_nf_conntrack(NULL, SAVE_ZONE_MODE) == NULL);
+    current_op_mode = SAVE_IP_MODE;
+    ck_assert(conntrack_entry_from_nf_conntrack(NULL) == NULL);
+    current_op_mode = SAVE_ZONE_MODE;
+    ck_assert(conntrack_entry_from_nf_conntrack(NULL) == NULL);
 }
 END_TEST
 
@@ -569,12 +580,13 @@ START_TEST(test_get_conntrack_entry_from_update_null)
     nfct_set_attr_u32(ct, ATTR_IPV4_DST, inet_addr("2.2.2.2"));
     nfct_set_attr_u8(ct, ATTR_L4PROTO, IPPROTO_TCP);
 
-    entry = conntrack_entry_from_nf_conntrack(ct, SAVE_IP_MODE);
+    current_op_mode = SAVE_IP_MODE;
+    entry = conntrack_entry_from_nf_conntrack(ct);
     ck_assert(entry != NULL);
 
     /* Either operand being NULL must yield NULL, not a crash. */
-    ck_assert(get_conntrack_entry_from_update(NULL, ct, SAVE_IP_MODE) == NULL);
-    ck_assert(get_conntrack_entry_from_update(entry, NULL, SAVE_IP_MODE) == NULL);
+    ck_assert(get_conntrack_entry_from_update(NULL, ct) == NULL);
+    ck_assert(get_conntrack_entry_from_update(entry, NULL) == NULL);
 
     conntrack_entry_destroy(entry);
     nfct_destroy(ct);

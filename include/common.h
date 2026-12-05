@@ -35,6 +35,8 @@ enum op_mode {
     SAVE_ZONE_MODE = 4  /* Source: capture CT entries by CT zone */
 };
 
+extern enum op_mode current_op_mode;
+
 bool is_save_mode(enum op_mode mode);
 bool is_load_mode(enum op_mode mode);
 

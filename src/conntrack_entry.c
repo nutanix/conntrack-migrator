@@ -241,19 +241,16 @@ is_zone_only_slot(int bit_num)
  * Args:
  *   @ct pointer to the nf_conntrack entry
  *   @bm pointer to the bitmap.
- *   @mode active SAVE sub-mode; controls whether zone-only slots are
- *         eligible for inclusion.
  */
 static void
-create_bitmap_from_nf_conntrack(const struct nf_conntrack *ct, uint32_t *bm,
-                                enum op_mode mode)
+create_bitmap_from_nf_conntrack(const struct nf_conntrack *ct, uint32_t *bm)
 {
     int i;
 
     for (i = CT_ATTR_MIN; i < CT_ATTR_MAX; i++) {
         enum nf_conntrack_attr nf_ct_attr;
 
-        if (mode == SAVE_IP_MODE && is_zone_only_slot(i)) {
+        if (current_op_mode == SAVE_IP_MODE && is_zone_only_slot(i)) {
             continue;
         }
 
@@ -300,16 +297,12 @@ label_from_nf_bitmask(const struct nfct_bitmask *ct_label)
  *
  * Args:
  *   @ct pointer to the nf_conntrack object.
- *   @mode active SAVE sub-mode; threads down to the bitmap construction
- *         so IP-mode payloads remain byte-identical to the pre-Step-2
- *         wire format.
  *
  * Returns:
  *   pointer to the conntrack entry if success, NULL otherwise.
  */
 struct conntrack_entry *
-conntrack_entry_from_nf_conntrack(const struct nf_conntrack *ct,
-                                  enum op_mode mode)
+conntrack_entry_from_nf_conntrack(const struct nf_conntrack *ct)
 {
     struct conntrack_entry *ct_entry;
     int data_size;
@@ -326,7 +319,7 @@ conntrack_entry_from_nf_conntrack(const struct nf_conntrack *ct,
     ct_entry = conntrack_entry_new();
 
     // Generate bitmap from nfct conntrack struct.
-    create_bitmap_from_nf_conntrack(ct, ct_entry->bitmap, mode);
+    create_bitmap_from_nf_conntrack(ct, ct_entry->bitmap);
 
     // Use the bitmap to calculate data size.
     data_size = get_data_size_from_bitmap(ct_entry->bitmap);
@@ -384,18 +377,16 @@ err:
  *     stored.
  *   @bm pointer to the first bitmap.
  *   @ct pointer to the netlink conntrack entry.
- *   @mode active SAVE sub-mode; zone-only slots are skipped in IP mode
- *         to preserve the IP based wire format.
  */
 static void
-apply_or_operation(uint32_t *res_bm, uint32_t *bm, const struct nf_conntrack *ct,
-                   enum op_mode mode)
+apply_or_operation(uint32_t *res_bm, uint32_t *bm,
+                   const struct nf_conntrack *ct)
 {
     enum nf_conntrack_attr nf_ct_attr;
     int i;
 
     for (i = CT_ATTR_MIN; i < CT_ATTR_MAX; i++) {
-        if (mode == SAVE_IP_MODE && is_zone_only_slot(i)) {
+        if (current_op_mode == SAVE_IP_MODE && is_zone_only_slot(i)) {
             continue;
         }
         // If some value is set in the original bitmap. Retain the value.
@@ -430,9 +421,6 @@ apply_or_operation(uint32_t *res_bm, uint32_t *bm, const struct nf_conntrack *ct
  * Args:
  *   @ct_entry pointer to the original conntrack entry.
  *   @ct pointer to the ct from the nfct events.
- *   @mode active SAVE sub-mode; threads down to apply_or_operation so
- *         IP-mode payloads cannot acquire zone-only bits even if the
- *         kernel update happens to expose those NF attributes.
  *
  * Returns:
  *   pointer to the newly created conntrack entry if successful in applying
@@ -440,8 +428,7 @@ apply_or_operation(uint32_t *res_bm, uint32_t *bm, const struct nf_conntrack *ct
  */
 struct conntrack_entry *
 get_conntrack_entry_from_update(struct conntrack_entry *ct_entry,
-                                const struct nf_conntrack *ct,
-                                enum op_mode mode)
+                                const struct nf_conntrack *ct)
 {
     struct conntrack_entry *res_ct_entry;
     int data_size;
@@ -460,7 +447,7 @@ get_conntrack_entry_from_update(struct conntrack_entry *ct_entry,
     res_ct_entry = conntrack_entry_new();
 
     // Generate bitmap from nfct conntrack struct.
-    apply_or_operation(res_ct_entry->bitmap, ct_entry->bitmap, ct, mode);
+    apply_or_operation(res_ct_entry->bitmap, ct_entry->bitmap, ct);
 
     // Use the bitmap to calculate data size.
     data_size = get_data_size_from_bitmap(res_ct_entry->bitmap);

@@ -56,8 +56,7 @@ gboolean cmp_ct(gpointer key, gpointer value, gpointer user_data) {
 void
 update_conntrack_store(struct conntrack_store *conn_store,
                        const struct nf_conntrack *ct,
-                       enum nf_conntrack_msg_type type,
-                       enum op_mode mode)
+                       enum nf_conntrack_msg_type type)
 {
     // For the purpose of testing we are using ct mark as id. because
     // ct_id is not known while programming so validation becomes easier.
