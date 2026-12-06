@@ -395,9 +395,10 @@ complete_on_clear(LmctMgmt *object, GDBusMethodInvocation *invocation)
  *
  * MODE:
  * - SAVE_IP_MODE: the Clear payload contains IPv4 addresses.
- * - SAVE_ZONE_MODE: it contains port UUID and CT-zone pairs: [port_uuid_0, zone_0, port_uuid_1, zone_1, ...].
- *  
- * The payload is parsedinto the corresponding on-host set and published 
+ * - SAVE_ZONE_MODE: the Clear payload contains decimal CT zones:
+ *                    [zone_0, zone_1, ...].
+ *
+ * The payload is parsed into the corresponding on-host set and published
  * to ct_del_args under the lock.
  * The valid Clear path then signals the conntrack delete thread
  * to remove the migrated entries that are no longer present on this host.
@@ -444,15 +445,6 @@ on_clear(LmctMgmt *object, GDBusMethodInvocation *invocation,
         return complete_on_clear(object, invocation);
     }
 
-    if (ct_del_args.mode == SAVE_ZONE_MODE &&
-        (num_entries % 2) != 0) {
-        LOG(ERROR, "%s: zone-mode clear payload must be paired "
-            "(port_uuid, zone); got odd length %zu",
-            __func__, num_entries);
-        g_strfreev(payload);
-        return complete_on_clear(object, invocation);
-    }
-
     switch (ct_del_args.mode) {
     case SAVE_IP_MODE:
         ips_on_host = create_hashtable_from_ip_list(
@@ -460,7 +452,7 @@ on_clear(LmctMgmt *object, GDBusMethodInvocation *invocation,
         parse_ok = (ips_on_host != NULL);
         break;
     case SAVE_ZONE_MODE:
-        zones_on_host = create_hashtable_from_port_zone_pairs(
+        zones_on_host = create_hashtable_from_zone_list(
                             (const char **)payload, (int) num_entries);
         parse_ok = (zones_on_host != NULL);
         break;
@@ -497,8 +489,8 @@ on_clear(LmctMgmt *object, GDBusMethodInvocation *invocation,
             __func__, num_entries);
         break;
     case SAVE_ZONE_MODE:
-        LOG(INFO, "%s: Clear completed (received %zu port/zone pairs)",
-            __func__, num_entries / 2);
+        LOG(INFO, "%s: Clear completed (received %zu zones)",
+            __func__, num_entries);
         break;
     default:
         break;

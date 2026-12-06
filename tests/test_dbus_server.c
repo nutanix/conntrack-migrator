@@ -96,8 +96,7 @@ create_hashtable_from_ip_list(const char *const ip_list[],  int num_ips)
 
 // zone-mode CLEAR path (reuses the same fail_clear knob)
 GHashTable *
-create_hashtable_from_port_zone_pairs(const char *port_zone_strv[],
-                                      int num_entries)
+create_hashtable_from_zone_list(const char *const zones[], int num_entries)
 {
     if (fail_clear) {
         return NULL;
@@ -664,12 +663,11 @@ START_TEST(test_src_save_zone_pass)
     // Drive a zone-mode Clear so the server loop quits and we can join.
     ct_del_args.mode = SAVE_ZONE_MODE;
     proxy = get_lmct_mgmt_proxy(client);
-    GStrv pz = g_new(char *, 3);
-    pz[0] = g_strdup("port-uuid-1");
-    pz[1] = g_strdup("5");
-    pz[2] = NULL;
+    GStrv zones = g_new(char *, 2);
+    zones[0] = g_strdup("5");
+    zones[1] = NULL;
     fail_clear = false;
-    call_clear_for_test(proxy, pz, true);
+    call_clear_for_test(proxy, zones, true);
     ct_del_args.mode = SAVE_IP_MODE;  // restore default for other tests
 
     pthread_join(tid, NULL);
@@ -692,13 +690,12 @@ START_TEST(test_src_clear_zone_pass)
     ct_del_args.clear_called = false;
 
     proxy = get_lmct_mgmt_proxy(client);
-    GStrv pz = g_new(char *, 3);               // paired (port_uuid, zone)
-    pz[0] = g_strdup("port-uuid-1");
-    pz[1] = g_strdup("5");
-    pz[2] = NULL;
+    GStrv zones = g_new(char *, 2);
+    zones[0] = g_strdup("5");
+    zones[1] = NULL;
 
     fail_clear = false;
-    call_clear_for_test(proxy, pz, true);
+    call_clear_for_test(proxy, zones, true);
 
     ck_assert(ct_del_args.clear_called == true);
     ck_assert(ct_del_args.zones_on_host != NULL);
@@ -724,12 +721,13 @@ START_TEST(test_src_clear_zone_fail)
     ct_del_args.clear_called = false;
 
     proxy = get_lmct_mgmt_proxy(client);
-    GStrv pz = g_new(char *, 2);               // odd length (1 entry) -> rejected
-    pz[0] = g_strdup("port-uuid-1");
-    pz[1] = NULL;
+    GStrv zones = g_new(char *, 2);
+    zones[0] = g_strdup("5");
+    zones[1] = NULL;
 
+    fail_clear = true;  // mock parser failure -> Clear must not signal
+    call_clear_for_test(proxy, zones, true);
     fail_clear = false;
-    call_clear_for_test(proxy, pz, true);
 
     // Invalid Clear completes without waking the delete thread.
     ck_assert(ct_del_args.clear_called == false);

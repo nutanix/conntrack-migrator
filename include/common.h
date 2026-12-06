@@ -88,9 +88,6 @@ ensure_cli_arg_is_int_at_least(const char *, int *, const char *, int);
 GHashTable *
 create_hashtable_from_zone_list(const char *const [], int);
 
-GHashTable *
-create_hashtable_from_port_zone_pairs(const char *[], int);
-
 struct save_mode_config *
 create_save_mode_config_for_ip_mode(GHashTable *);
 

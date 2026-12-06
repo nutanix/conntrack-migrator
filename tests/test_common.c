@@ -250,42 +250,6 @@ START_TEST(test_create_hashtable_from_zone_list_invalid_zone)
 }
 END_TEST
 
-START_TEST(test_create_hashtable_from_port_zone_pairs_valid)
-{
-    const char *strv[] = {
-        "port_12345678-1234-1234-1234-123456789abc", "10",
-        "port_87654321-4321-4321-4321-cba987654321", "20"
-    };
-    GHashTable *ht = create_hashtable_from_port_zone_pairs(strv, 4);
-
-    ck_assert(ht != NULL);
-    ck_assert_int_eq(g_hash_table_size(ht), 2);
-    ck_assert(g_hash_table_contains(ht, GUINT_TO_POINTER(10)));
-    ck_assert(g_hash_table_contains(ht, GUINT_TO_POINTER(20)));
-}
-END_TEST
-
-START_TEST(test_create_hashtable_from_port_zone_pairs_odd_count)
-{
-    const char *strv[] = {
-        "port_12345678-1234-1234-1234-123456789abc", "10",
-        "port_87654321-4321-4321-4321-cba987654321"
-    };
-    GHashTable *ht = create_hashtable_from_port_zone_pairs(strv, 3);
-
-    ck_assert(ht == NULL);
-}
-END_TEST
-
-START_TEST(test_create_hashtable_from_port_zone_pairs_bad_uuid)
-{
-    const char *strv[] = { "not_a_port_uuid", "10" };
-    GHashTable *ht = create_hashtable_from_port_zone_pairs(strv, 2);
-
-    ck_assert(ht == NULL);
-}
-END_TEST
-
 START_TEST(test_create_save_mode_config_for_ip_mode)
 {
     GHashTable *ips = g_hash_table_new(g_direct_hash, g_direct_equal);
@@ -408,12 +372,6 @@ Suite *common_suite(void)
     tcase_add_test(tc_core, test_create_hashtable_from_zone_list_valid);
     tcase_add_test(tc_core, test_create_hashtable_from_zone_list_empty);
     tcase_add_test(tc_core, test_create_hashtable_from_zone_list_invalid_zone);
-
-    /* create_hashtable_from_port_zone_pairs */
-    tcase_add_test(tc_core, test_create_hashtable_from_port_zone_pairs_valid);
-    tcase_add_test(tc_core,
-                   test_create_hashtable_from_port_zone_pairs_odd_count);
-    tcase_add_test(tc_core, test_create_hashtable_from_port_zone_pairs_bad_uuid);
 
     /* save_mode_config lifecycle */
     tcase_add_test(tc_core, test_create_save_mode_config_for_ip_mode);
