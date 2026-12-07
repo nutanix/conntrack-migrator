@@ -89,11 +89,6 @@ apply_zone_rewrite(struct nf_conntrack *ct,
     uint16_t old_zone, new_zone;
     gpointer val;
 
-    if (ct == NULL) {
-        LOG(ERROR, "%s: ct is NULL", __func__);
-        return false;
-    }
-
     if (load_config == NULL) {
         return true;
     }

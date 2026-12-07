@@ -113,10 +113,6 @@ is_src_or_dst_in_hashtable(struct in_addr *src, struct in_addr *dst,
 static bool
 ct_get_migration_zone(const struct nf_conntrack *ct, uint16_t *out)
 {
-    if (ct == NULL) {
-        LOG(ERROR, "%s: ct is NULL", __func__);
-        return false;
-    }
     if (nfct_attr_is_set(ct, ATTR_ZONE) > 0) {
         *out = nfct_get_attr_u16(ct, ATTR_ZONE);
         return true;
@@ -165,11 +161,6 @@ static bool
 validate_ct_entry(enum nf_conntrack_msg_type type, const struct nf_conntrack *ct,
                   enum op_mode mode)
 {
-    if (ct == NULL) {
-        LOG(ERROR, "%s: ct is NULL", __func__);
-        return false;
-    }
-
     if (nfct_attr_is_set(ct, ATTR_ORIG_IPV4_SRC) <= 0 ||
         nfct_attr_is_set(ct, ATTR_ORIG_IPV4_DST) <= 0) {
         char *buf = g_malloc0(1024);
@@ -234,15 +225,6 @@ conntrack_dump_callback(enum nf_conntrack_msg_type type,
     bool is_entry_useful;
     struct save_mode_config *save_config;
     struct in_addr *src_addr, *dst_addr;
-
-    if (ct == NULL) {
-        LOG(ERROR, "%s: ct is NULL", __func__);
-        return NFCT_CB_CONTINUE;
-    }
-    if (data == NULL) {
-        LOG(ERROR, "%s: data is NULL", __func__);
-        return NFCT_CB_CONTINUE;
-    }
 
     save_config = data;
 
@@ -378,15 +360,6 @@ conntrack_events_callback(const struct nlmsghdr *nlh, void *data)
     enum nf_conntrack_msg_type type = NFCT_T_UNKNOWN;
     struct nf_conntrack *ct;
     struct events_cb_ctx *ctx;
-
-    if (nlh == NULL) {
-        LOG(ERROR, "%s: nlh is NULL", __func__);
-        return MNL_CB_OK;
-    }
-    if (data == NULL) {
-        LOG(ERROR, "%s: data is NULL", __func__);
-        return MNL_CB_OK;
-    }
 
     ctx = (struct events_cb_ctx *)data;
     if (*ctx->stop_flag) {
@@ -808,15 +781,6 @@ delete_conntrack_dump_callback(enum nf_conntrack_msg_type type,
     struct delete_ct_dump_cb_args *cb_args;
     bool in_migrated, in_on_host;
 
-    if (ct == NULL) {
-        LOG(ERROR, "%s: ct is NULL", __func__);
-        return NFCT_CB_CONTINUE;
-    }
-    if (data == NULL) {
-        LOG(ERROR, "%s: data is NULL", __func__);
-        return NFCT_CB_CONTINUE;
-    }
-
     cb_args = data;
 
     if (!validate_ct_entry(type, ct, cb_args->mode)) {
@@ -1024,11 +988,6 @@ delete_ct_entries(void *data)
 {
     struct ct_delete_args *ct_del_args;
     struct nfct_handle *h;
-
-    if (data == NULL) {
-        LOG(ERROR, "%s: data is NULL", __func__);
-        return NULL;
-    }
 
     ct_del_args = data;
 

@@ -97,11 +97,6 @@ conntrack_store_insert(struct conntrack_store *conn_store,
     uint32_t ct_id;
     struct conntrack_entry *ct_entry;
     
-    if (ct == NULL) {
-        LOG(ERROR, "%s: ct is NULL", __func__);
-        return -1;
-    }
-
     if (nfct_attr_is_set(ct, ATTR_ID) <= 0) {
         LOG(WARNING, "%s: ct has no ATTR_ID; skipping.", __func__);
         return -1;
