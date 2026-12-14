@@ -418,7 +418,7 @@ out:
 }
 
 /**
- * Creates a nfct_filter for the IP addresses to migrate.
+ * Creates a nfct_filter for the IPv4 addresses to migrate.
  *
  * Args:
  * @ips pointer to the GHashTable containing IP addresses.
@@ -429,7 +429,7 @@ out:
  *   pointer to the nfct_filter if success, NULL otherwise.
  */
 static struct nfct_filter *
-create_nfct_filter(GHashTable *ips, bool is_src_filter)
+create_nfct_ip_filter(GHashTable *ips, bool is_src_filter)
 {
     struct nfct_filter *filter;
     GHashTableIter iter;
@@ -466,6 +466,44 @@ create_nfct_filter(GHashTable *ips, bool is_src_filter)
 }
 
 /**
+ * Creates a nfct_filter for the CT zones to migrate.
+ *
+ * The zone filter is supported by the zone-aware libnetfilter_conntrack
+ * build. Values are supplied in host byte order, matching ATTR_ZONE.
+ *
+ * Args:
+ * @zones pointer to the GHashTable containing CT zones.
+ *
+ * Returns:
+ *   pointer to the nfct_filter if success, NULL otherwise.
+ */
+static struct nfct_filter *
+create_nfct_zone_filter(GHashTable *zones)
+{
+    struct nfct_filter *filter;
+    GHashTableIter iter;
+    gpointer key = NULL;
+
+    filter = nfct_filter_create();
+    if (filter == NULL) {
+        LOG(ERROR, "%s: Failed to create a zone filter. %s", __func__,
+            strerror(errno));
+        return NULL;
+    }
+
+    g_hash_table_iter_init(&iter, zones);
+    while (g_hash_table_iter_next(&iter, &key, NULL)) {
+        uint16_t zone = (uint16_t)GPOINTER_TO_UINT(key);
+
+        nfct_filter_add_attr(filter, NFCT_FILTER_ZONE, &zone);
+        nfct_filter_set_logic(filter, NFCT_FILTER_ZONE,
+            NFCT_FILTER_LOGIC_POSITIVE);
+    }
+
+    return filter;
+}
+
+/**
  * Listens for the changes in the kernel conntrack table and filter out the
  * events for particular entries based on the filter.
  *
@@ -473,10 +511,9 @@ create_nfct_filter(GHashTable *ips, bool is_src_filter)
  * IPs / CT zones provided via the SAVE-mode config. These events include
  * create/update/deletion of CT entries.
  *
- * In IP mode a BPF filter is attached on the socket so the kernel only
- * delivers events for the relevant IPs. BPF cannot match on CT zone, so
- * in zone mode the socket is left unfiltered and the in-callback dispatch
- * does the zone match.
+ * In IP and zone modes a BPF filter is attached on the socket so the kernel
+ * only delivers events for the relevant IPs or CT zones. The callback keeps
+ * the mode-specific match as a correctness guard.
  *
  * NOTE: this is a blocking call and this function will return only when the
  * callbacks are unregistered on the handle. Set the stop_flag to prevent any
@@ -514,27 +551,38 @@ listen_for_conntrack_events(struct mnl_socket *nl,
 
     fd = mnl_socket_get_fd(nl);
 
-    // Attach the IP based filter to the socket. BPF can't filter on CT
-    // zone, so zone-mode threads run unfiltered and the callback does the
-    // zone match in-process. filter / filter_attach_ret live only inside
-    // the SAVE_IP branch -- the zone path never touches them.
+    // Attach the mode-specific filter to the socket.
+    struct nfct_filter *filter = NULL;
     switch (save_config->mode) {
-    case SAVE_IP_MODE: {
-        struct nfct_filter *filter =
-            create_nfct_filter(save_config->ips_to_migrate, is_src_filter);
+    case SAVE_IP_MODE:
+        filter = create_nfct_ip_filter(save_config->ips_to_migrate,
+                                       is_src_filter);
+        break;
+    case SAVE_ZONE_MODE:
+        filter = create_nfct_zone_filter(save_config->zones_to_migrate);
+        break;
+    default:
+        break;
+    }
+
+    if (filter != NULL) {
         int filter_attach_ret = nfct_filter_attach(fd, filter);
         if (filter_attach_ret == -1) {
-            LOG(ERROR, "%s: Failed to attach filter to the socket. %s",
-                __func__, strerror(errno));
+            LOG(ERROR, "%s: Failed to attach %s filter to the socket. %s",
+                __func__,
+                save_config->mode == SAVE_ZONE_MODE ? "zone" : "IP",
+                strerror(errno));
             nfct_filter_destroy(filter);
             return -1;
         }
+        LOG(INFO, "%s: Attached %s filter to the socket", __func__,
+            save_config->mode == SAVE_ZONE_MODE ? "zone" : "IP");
         nfct_filter_destroy(filter);
-        break;
-    }
-    case SAVE_ZONE_MODE:
-    default:
-        break;
+    } else if (save_config->mode == SAVE_IP_MODE ||
+               save_config->mode == SAVE_ZONE_MODE) {
+        LOG(ERROR, "%s: Failed to create %s filter", __func__,
+            save_config->mode == SAVE_ZONE_MODE ? "zone" : "IP");
+        return -1;
     }
 
     // Read from the socket using select synchronous IO
