@@ -13,6 +13,7 @@ jobs:
       - uses: actions/checkout@v2
       - name: Install dependencies
         run: |
+          sudo apt update
           sudo apt install -y gcc libglib2.0-dev libmnl-dev libnetfilter-conntrack-dev uuid-dev check dbus
       - name: Build
         run: |
