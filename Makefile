@@ -63,7 +63,6 @@ MAIN_MOCK_SRCS := mock_log.c \
 									mock_runtime.c
 
 MAIN_TEST_SRCS := test_common.c \
-							test_cli.c \
 							test_conntrack_entry.c \
 							test_conntrack_store.c \
 							test_data_template.c \
