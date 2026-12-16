@@ -14,7 +14,7 @@ jobs:
       - name: Install dependencies
         run: |
           sudo apt update
-          sudo apt install -y gcc libglib2.0-dev libmnl-dev libnetfilter-conntrack-dev uuid-dev check dbus
+          sudo apt install -y gcc libglib2.0-dev libmnl-dev libnetfilter-conntrack-dev check dbus
       - name: Build
         run: |
           make all
@@ -25,12 +25,27 @@ jobs:
   build-rocky-linux:
     timeout-minutes: 10
     runs-on: ubuntu-latest
-    container: rockylinux/rockylinux:8
+    container: rockylinux/rockylinux:9
     steps:
       - uses: actions/checkout@v2
       - name: Install dependencies
         run: |
-          dnf --enablerepo=powertools install -y make gcc glib2-devel libmnl-devel libnetfilter_conntrack-devel libuuid-devel check dbus
+          dnf install -y 'dnf-command(config-manager)'
+          dnf config-manager --set-enabled crb
+          dnf install -y make gcc glib2-devel libmnl-devel check dbus
+      - name: Install gh CLI
+        run: |
+          dnf config-manager --add-repo https://cli.github.com/packages/rpm/gh-cli.repo
+          dnf install -y gh
+      - name: Download and install internal libnetfilter_conntrack RPMs
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release download zone-deps-v1 \
+            --repo ${{ github.repository }} \
+            --pattern "libnetfilter_conntrack*.rpm" \
+            --dir /tmp/rpms
+          dnf install -y /tmp/rpms/*.rpm
       - name: Build
         run: |
           make all
