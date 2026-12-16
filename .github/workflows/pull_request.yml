@@ -59,12 +59,12 @@ jobs:
         run: |
           for package in libnetfilter_conntrack libnetfilter_conntrack-devel; do
             version="$(rpm -q --qf '%{VERSION}' "$package")"
-            if [ "$version" != "1.1.0" ]; then
+            if [ "$version" != "1.1.1" ]; then
               echo "Expected $package version 1.1.0, found $version"
               exit 1
             fi
           done
-          echo "libnetfilter_conntrack packages are version 1.1.0"
+          echo "libnetfilter_conntrack packages are version 1.1.1"
       - name: Check zone filter support
         run: |
           rpm -q --qf '%{NAME} %{VERSION}-%{RELEASE}.%{ARCH}\n' libnetfilter_conntrack-devel
