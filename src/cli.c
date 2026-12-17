@@ -510,11 +510,11 @@ check_args(int argc, const char *const argv[], struct cli_mode_config *out)
     ensure_cli_arg_is_int_at_least(argv[MODE_ARG_INDEX], &parsed_mode, "mode",
                                    MIN_ACCEPTABLE_VALUE_FOR_MODE);
     check_mode(parsed_mode);
-    out->mode = (enum op_mode) parsed_mode;
+    mode = (enum op_mode) parsed_mode;
     out->num_entries = 0;
     out->src_dst_zone_map = NULL;
 
-    switch (out->mode) {
+    switch (mode) {
     case LOAD_IP_MODE:
         check_load_ip_cli_args(argc, &out->num_entries);
         break;
@@ -542,7 +542,7 @@ dmain_config_build(int argc, const char *const argv[],
 
     config->helper_id = argv[HELPER_ID_ARG_INDEX];
 
-    switch (config->cli.mode) {
+    switch (mode) {
     case LOAD_IP_MODE:
         config->load_config = build_load_ip_config();
         break;
@@ -562,15 +562,11 @@ dmain_config_build(int argc, const char *const argv[],
         return EINVAL;
     }
 
-    if ((config->cli.mode == LOAD_IP_MODE ||
-         config->cli.mode == LOAD_ZONE_MODE) &&
-        config->load_config == NULL) {
+    if (is_load_mode() && config->load_config == NULL) {
         dmain_config_destroy(config);
         return EINVAL;
     }
-    if ((config->cli.mode == SAVE_IP_MODE ||
-         config->cli.mode == SAVE_ZONE_MODE) &&
-        config->save_config == NULL) {
+    if (is_save_mode() && config->save_config == NULL) {
         dmain_config_destroy(config);
         return EINVAL;
     }

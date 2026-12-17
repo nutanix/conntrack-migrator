@@ -633,7 +633,6 @@ main(int argc, char *argv[])
 
     // Perform prechecks on the arguments
     check_args(argc, (const char *const *)argv, &dmain_config.cli);
-    mode = dmain_config.cli.mode;
     if (dmain_config_build(argc, (const char *const *)argv,
                            &dmain_config) != 0) {
         dmain_config_destroy(&dmain_config);

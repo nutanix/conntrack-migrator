@@ -19,12 +19,12 @@
 #include "common.h"
 
 /**
- * Parsed command-line arguments.
+ * Parsed command-line arguments besides the global mode.
  *
  * The structure is populated by check_args() before daemonization.
+ * Mode is written to the global `mode` by check_args().
  */
 struct cli_mode_config {
-    enum op_mode mode;
     int num_entries;
     /* LOAD_ZONE only: old_zone -> new_zone. NULL otherwise. */
     GHashTable *src_dst_zone_map;
@@ -33,8 +33,8 @@ struct cli_mode_config {
 /**
  * Runtime configuration handed from main() to dmain().
  *
- * cli_mode_config remains the source of validated CLI values. The save and
- * load pointers own the mode-specific runtime objects after construction.
+ * cli_mode_config holds validated list/map values. The save and load
+ * pointers own the mode-specific runtime objects after construction.
  */
 struct dmain_config {
     struct cli_mode_config cli;
