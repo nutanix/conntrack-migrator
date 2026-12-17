@@ -32,7 +32,6 @@
 #include "conntrack.h"
 
 struct ct_delete_args ct_del_args = {
-    .mode = SAVE_IP_MODE,
     .ips_migrated = NULL,
     .ips_on_host = NULL,
     .clear_called = false,
@@ -59,19 +58,19 @@ uint16_t load_zone = 0;
 struct load_mode_config *next_load_config = NULL;       // dbus_targs.load_config for the next thread
 
 bool
-is_save_mode(enum op_mode mode)
+is_save_mode(void)
 {
     return mode == SAVE_IP_MODE || mode == SAVE_ZONE_MODE;
 }
 
 bool
-is_load_mode(enum op_mode mode)
+is_load_mode(void)
 {
     return mode == LOAD_IP_MODE || mode == LOAD_ZONE_MODE;
 }
 
 struct data_template *
-data_template_new(enum op_mode mode)
+data_template_new(void)
 {
     last_save_mode = mode;
     return NULL;
@@ -106,7 +105,7 @@ create_hashtable_from_zone_list(const char *const zones[], int num_entries)
 }
 
 const char *
-convert_op_mode_to_string(enum op_mode mode)
+convert_op_mode_to_string(void)
 {
     switch (mode) {
     case LOAD_IP_MODE:   return "LOAD_IP";
@@ -365,15 +364,15 @@ call_clear_for_test(GDBusProxy *proxy, GStrv data, bool expect_ok)
 }
 
 static struct dbus_targs *
-start_dbus_targs(const char *helper_id, int mode, bool *stop_flag)
+start_dbus_targs(const char *helper_id, enum op_mode test_mode, bool *stop_flag)
 {
     struct dbus_targs *args = NULL;
     int ret;
 
+    mode = test_mode;
     args = g_malloc0(sizeof(struct dbus_targs));
     args->helper_id = helper_id;
     args->stop_flag = stop_flag;
-    args->mode = mode;
     args->load_config = next_load_config;
 
     ret = pthread_create(&args->tid, NULL, dbus_server_init, args);
@@ -384,9 +383,9 @@ start_dbus_targs(const char *helper_id, int mode, bool *stop_flag)
 }
 
 pthread_t
-create_dbus_thread(const char *helper_id, int mode, bool *stop_flag)
+create_dbus_thread(const char *helper_id, enum op_mode test_mode, bool *stop_flag)
 {
-    return start_dbus_targs(helper_id, mode, stop_flag)->tid;
+    return start_dbus_targs(helper_id, test_mode, stop_flag)->tid;
 }
 //////////////////////////////////////////////////////////////////////////////
 
@@ -661,14 +660,13 @@ START_TEST(test_src_save_zone_pass)
     ck_assert(last_save_mode == SAVE_ZONE_MODE); // on_save threaded zone mode
 
     // Drive a zone-mode Clear so the server loop quits and we can join.
-    ct_del_args.mode = SAVE_ZONE_MODE;
     proxy = get_lmct_mgmt_proxy(client);
     GStrv zones = g_new(char *, 2);
     zones[0] = g_strdup("5");
     zones[1] = NULL;
     fail_clear = false;
     call_clear_for_test(proxy, zones, true);
-    ct_del_args.mode = SAVE_IP_MODE;  // restore default for other tests
+    mode = SAVE_IP_MODE;
 
     pthread_join(tid, NULL);
 }
@@ -686,7 +684,6 @@ START_TEST(test_src_clear_zone_pass)
     pthread_t tid = create_dbus_thread(helper_id, SAVE_ZONE_MODE, &stop_flag);
     sleep(2);
 
-    ct_del_args.mode = SAVE_ZONE_MODE;   // select zone clear path
     ct_del_args.clear_called = false;
 
     proxy = get_lmct_mgmt_proxy(client);
@@ -700,7 +697,7 @@ START_TEST(test_src_clear_zone_pass)
     ck_assert(ct_del_args.clear_called == true);
     ck_assert(ct_del_args.zones_on_host != NULL);
 
-    ct_del_args.mode = SAVE_IP_MODE;         // restore for other tests
+    mode = SAVE_IP_MODE;
     pthread_join(tid, NULL);
 }
 END_TEST
@@ -717,7 +714,6 @@ START_TEST(test_src_clear_zone_fail)
     pthread_t tid = create_dbus_thread(helper_id, SAVE_ZONE_MODE, &stop_flag);
     sleep(2);
 
-    ct_del_args.mode = SAVE_ZONE_MODE;
     ct_del_args.clear_called = false;
 
     proxy = get_lmct_mgmt_proxy(client);
@@ -733,7 +729,7 @@ START_TEST(test_src_clear_zone_fail)
     ck_assert(ct_del_args.clear_called == false);
     ck_assert(ct_del_args.zones_on_host == NULL);
 
-    ct_del_args.mode = SAVE_IP_MODE;
+    mode = SAVE_IP_MODE;
     pthread_join(tid, NULL);
 }
 END_TEST
@@ -750,7 +746,6 @@ START_TEST(test_dst_load_zone_pass)
 
     // zone-mode LOAD config: old_zone 5 -> new_zone 10
     struct load_mode_config zone_cfg;
-    zone_cfg.mode = LOAD_ZONE_MODE;
     zone_cfg.src_dst_zone_map = g_hash_table_new(g_direct_hash, g_direct_equal);
     g_hash_table_insert(zone_cfg.src_dst_zone_map,
                         GUINT_TO_POINTER(5u), GUINT_TO_POINTER(10u));
@@ -792,7 +787,6 @@ START_TEST(test_dst_load_zone_drop)
 
     // zone-mode LOAD config with an EMPTY map: entry's zone won't be found
     struct load_mode_config zone_cfg;
-    zone_cfg.mode = LOAD_ZONE_MODE;
     zone_cfg.src_dst_zone_map = g_hash_table_new(g_direct_hash, g_direct_equal);
 
     client = create_client(address);

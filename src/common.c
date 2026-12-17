@@ -37,7 +37,7 @@
  * True for SAVE_IP_MODE and SAVE_ZONE_MODE.
  */
 bool
-is_save_mode(enum op_mode mode)
+is_save_mode(void)
 {
     return mode == SAVE_IP_MODE || mode == SAVE_ZONE_MODE;
 }
@@ -46,23 +46,20 @@ is_save_mode(enum op_mode mode)
  * True for LOAD_IP_MODE and LOAD_ZONE_MODE.
  */
 bool
-is_load_mode(enum op_mode mode)
+is_load_mode(void)
 {
     return mode == LOAD_IP_MODE || mode == LOAD_ZONE_MODE;
 }
 
 /**
- * Name for an op_mode value.
+ * Name for the active global mode.
  * - Unknown values return "UNKNOWN".
- *
- * Args:
- *   @mode CLI / runtime mode.
  *
  * Returns:
  *   Static string. Do not free.
  */
 const char *
-convert_op_mode_to_string(enum op_mode mode)
+convert_op_mode_to_string(void)
 {
     switch (mode) {
     case LOAD_IP_MODE:   return "LOAD_IP";
@@ -309,7 +306,6 @@ create_save_mode_config_for_ip_mode(GHashTable *ips_to_migrate)
     }
 
     save_config = g_malloc0(sizeof(*save_config));
-    save_config->mode = SAVE_IP_MODE;
     save_config->ips_to_migrate = ips_to_migrate;
     return save_config;
 }
@@ -338,7 +334,6 @@ create_save_mode_config_for_port_zone_mode(GHashTable *zones)
     }
 
     zone_based_save_config = g_malloc0(sizeof(*zone_based_save_config));
-    zone_based_save_config->mode = SAVE_ZONE_MODE;
     zone_based_save_config->zones_to_migrate = zones;
     return zone_based_save_config;
 }
@@ -358,7 +353,7 @@ destroy_save_mode_config(struct save_mode_config *save_config)
         return;
     }
 
-    switch (save_config->mode) {
+    switch (mode) {
     case SAVE_IP_MODE:
         if (save_config->ips_to_migrate != NULL) {
             g_hash_table_destroy(save_config->ips_to_migrate);
@@ -394,7 +389,6 @@ create_load_mode_config_for_ip_mode(void)
     struct load_mode_config *load_config;
 
     load_config = g_malloc0(sizeof(*load_config));
-    load_config->mode = LOAD_IP_MODE;
     return load_config;
 }
 
@@ -423,7 +417,6 @@ create_load_mode_config_for_port_zone_mode(GHashTable *src_dst_zone_map)
     }
 
     zone_based_load_config = g_malloc0(sizeof(*zone_based_load_config));
-    zone_based_load_config->mode = LOAD_ZONE_MODE;
     zone_based_load_config->src_dst_zone_map = src_dst_zone_map;
     return zone_based_load_config;
 }

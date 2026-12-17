@@ -38,7 +38,7 @@ struct conntrack_entry *
 conntrack_entry_from_nf_conntrack(const struct nf_conntrack *ct)
 {
     struct conntrack_entry *entry = g_malloc(sizeof(struct conntrack_entry));
-    last_mode_seen = current_op_mode;
+    last_mode_seen = mode;
     entry->data_size = nfct_get_attr_u32(ct, ATTR_TIMEOUT);
     uint32_t ct_mark = nfct_get_attr_u32(ct, ATTR_MARK);
 
@@ -53,7 +53,7 @@ get_conntrack_entry_from_update(struct conntrack_entry *e,
                                 const struct nf_conntrack *ct)
 {
     struct conntrack_entry *entry = g_malloc(sizeof(struct conntrack_entry));
-    last_mode_seen = current_op_mode;
+    last_mode_seen = mode;
     entry->data_size = nfct_get_attr_u32(ct, ATTR_TIMEOUT);
     uint32_t ct_mark = nfct_get_attr_u32(ct, ATTR_MARK);
     if (ct_mark == 1)
@@ -77,7 +77,7 @@ END_TEST
 
 START_TEST(test_update_conntrack_store_new_event)
 {
-    current_op_mode = SAVE_IP_MODE;
+    mode = SAVE_IP_MODE;
     struct conntrack_store *store;
     struct nf_conntrack *ct;
     int t = 10;
@@ -114,7 +114,7 @@ END_TEST
 
 START_TEST(test_update_conntrack_store_new_event_ct_entry_failed)
 {
-    current_op_mode = SAVE_IP_MODE;
+    mode = SAVE_IP_MODE;
     struct conntrack_store *store;
     struct nf_conntrack *ct;
     struct conntrack_entry *ct_entry;
@@ -148,7 +148,7 @@ END_TEST
 
 START_TEST(test_update_conntrack_store_new_event_ct_entry_invalid_id)
 {
-    current_op_mode = SAVE_IP_MODE;
+    mode = SAVE_IP_MODE;
     struct conntrack_store *store;
     struct nf_conntrack *ct;
 
@@ -174,7 +174,7 @@ END_TEST
 
 START_TEST(test_update_conntrack_store_update_event)
 {
-    current_op_mode = SAVE_IP_MODE;
+    mode = SAVE_IP_MODE;
     struct conntrack_store *store;
     int t = 10;
     struct nf_conntrack *ct;
@@ -212,7 +212,7 @@ END_TEST
 
 START_TEST(test_update_conntrack_store_update_event_for_non_existent_entry)
 {
-    current_op_mode = SAVE_IP_MODE;
+    mode = SAVE_IP_MODE;
     struct conntrack_store *store;
     struct nf_conntrack *ct;
     int t = 20;
@@ -248,7 +248,7 @@ END_TEST
 
 START_TEST(test_update_conntrack_store_update_event_ct_entry_failed)
 {
-    current_op_mode = SAVE_IP_MODE;
+    mode = SAVE_IP_MODE;
     struct conntrack_store *store;
     struct nf_conntrack *ct;
     int t = 10;
@@ -289,7 +289,7 @@ END_TEST
 
 START_TEST(test_update_conntrack_store_update_event_ct_entry_invalid_id)
 {
-    current_op_mode = SAVE_IP_MODE;
+    mode = SAVE_IP_MODE;
     struct conntrack_store *store;
     struct nf_conntrack *ct;
 
@@ -315,7 +315,7 @@ END_TEST
 
 START_TEST(test_update_conntrack_store_destroy_event)
 {
-    current_op_mode = SAVE_IP_MODE;
+    mode = SAVE_IP_MODE;
     struct conntrack_store *store;
     struct nf_conntrack *ct;
 
@@ -346,7 +346,7 @@ END_TEST
 
 START_TEST(test_update_conntrack_store_destroy_event_non_existent_entry)
 {
-    current_op_mode = SAVE_IP_MODE;
+    mode = SAVE_IP_MODE;
     struct conntrack_store *store;
     struct nf_conntrack *ct;
 
@@ -376,7 +376,7 @@ END_TEST
 
 START_TEST(test_update_conntrack_store_destroy_event_ct_entry_invalid_id)
 {
-    current_op_mode = SAVE_IP_MODE;
+    mode = SAVE_IP_MODE;
     struct conntrack_store *store;
     struct nf_conntrack *ct;
 
@@ -403,7 +403,7 @@ END_TEST
 
 START_TEST(test_update_conntrack_store_unknown_event)
 {
-    current_op_mode = SAVE_IP_MODE;
+    mode = SAVE_IP_MODE;
     struct conntrack_store *store;
     struct nf_conntrack *ct;
 
@@ -454,7 +454,7 @@ END_TEST
 
 START_TEST(test_update_conntrack_store_forwards_zone_op_type)
 {
-    current_op_mode = SAVE_ZONE_MODE;
+    mode = SAVE_ZONE_MODE;
     struct conntrack_store *store;
     struct nf_conntrack *ct;
     int t = 10;
@@ -486,7 +486,7 @@ END_TEST
 
 START_TEST(test_update_conntrack_store_null_ct)
 {
-    current_op_mode = SAVE_IP_MODE;
+    mode = SAVE_IP_MODE;
     struct conntrack_store *store;
 
     store = conntrack_store_new();

@@ -21,7 +21,7 @@
 #include <glib.h>
 
 #define MIN_ACCEPTABLE_VALUE_FOR_MODE         1 // valid op-mode IDs start at 1 (1..4 enforced by check_mode())
-#define MIN_ACCEPTABLE_VALUE_FOR_NUM_ENTRIES  1 // min num of entries required for zones mode
+#define MIN_ACCEPTABLE_VALUE_FOR_NUM_ENTRIES  0 // min num of entries required for zones mode
 #define MIN_ACCEPTABLE_VALUE_FOR_NUM_IPS      0 // min num of IP addresses required for IP mode
 
 /**
@@ -35,25 +35,21 @@ enum op_mode {
     SAVE_ZONE_MODE = 4  /* Source: capture CT entries by CT zone */
 };
 
-extern enum op_mode current_op_mode;
+extern enum op_mode mode;
 
-bool is_save_mode(enum op_mode mode);
-bool is_load_mode(enum op_mode mode);
+bool is_save_mode(void);
+bool is_load_mode(void);
 
 /**
  * Runtime configuration for capturing source flows.
  *
  * A migration tracks flows by IP addresses or by zones, never both,
- * so the two hashtables share a union.
- *
- * @mode selects the active table:
+ * so the two hashtables share a union. Global mode selects the
+ * active table:
  *   SAVE_IP_MODE:   ips_to_migrate
  *   SAVE_ZONE_MODE: zones_to_migrate
- *
- * destroy_save_mode_config() uses @mode to free the active table.
  */
 struct save_mode_config {
-    enum op_mode mode;
     union {
         GHashTable *ips_to_migrate;     /* mode == SAVE_IP_MODE   */
         GHashTable *zones_to_migrate;   /* mode == SAVE_ZONE_MODE */
@@ -66,12 +62,11 @@ struct save_mode_config {
  *   LOAD_ZONE_MODE: src_dst_zone_map is map of old_ct_zone to new_ct_zone.
  */
 struct load_mode_config {
-    enum op_mode mode;
     GHashTable *src_dst_zone_map;
 };
 
 const char *
-convert_op_mode_to_string(enum op_mode);
+convert_op_mode_to_string(void);
 
 GHashTable *
 create_hashtable_from_ip_list(const char *const [], int);

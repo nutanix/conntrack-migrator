@@ -93,7 +93,7 @@ apply_zone_rewrite(struct nf_conntrack *ct,
         return true;
     }
 
-    switch (load_config->mode) {
+    switch (mode) {
     case LOAD_IP_MODE:
         return true;
     case LOAD_ZONE_MODE:
@@ -335,7 +335,7 @@ on_save(VMState1 *object, GDBusMethodInvocation *invocation, gpointer user_data)
     // gracefully exit.
     *(targs->stop_flag) = true;
 
-    data_tmpl = data_template_new(targs->mode);
+    data_tmpl = data_template_new();
 
     buf = marshal(conn_store, data_tmpl, &data_size);
     if (buf == NULL) {
@@ -420,7 +420,7 @@ on_clear(LmctMgmt *object, GDBusMethodInvocation *invocation,
         const gchar *arg_data, gpointer user_data)
 {
     LOG(INFO, "%s: Clear start (mode=%s)", __func__,
-        convert_op_mode_to_string(ct_del_args.mode));
+        convert_op_mode_to_string());
     GVariant *args, *var;
     gsize num_entries = 0;
     char **payload;
@@ -440,7 +440,7 @@ on_clear(LmctMgmt *object, GDBusMethodInvocation *invocation,
         return complete_on_clear(object, invocation);
     }
 
-    switch (ct_del_args.mode) {
+    switch (mode) {
     case SAVE_IP_MODE:
         ips_on_host = create_hashtable_from_ip_list(
                           (const char **)payload, (int) num_entries);
@@ -458,13 +458,13 @@ on_clear(LmctMgmt *object, GDBusMethodInvocation *invocation,
 
     if (!parse_ok) {
         LOG(ERROR, "%s: Failed to parse %s payload", __func__,
-            ct_del_args.mode == SAVE_IP_MODE ? "ips_on_host"
+            mode == SAVE_IP_MODE ? "ips_on_host"
                                                : "zones_on_host");
         return complete_on_clear(object, invocation);
     }
 
     pthread_mutex_lock(&ct_del_args.mutex);
-    switch (ct_del_args.mode) {
+    switch (mode) {
     case SAVE_IP_MODE:
         ct_del_args.ips_on_host = ips_on_host;
         break;
@@ -478,7 +478,7 @@ on_clear(LmctMgmt *object, GDBusMethodInvocation *invocation,
     pthread_cond_signal(&ct_del_args.clear_called_cond);
     pthread_mutex_unlock(&ct_del_args.mutex);
 
-    switch (ct_del_args.mode) {
+    switch (mode) {
     case SAVE_IP_MODE:
         LOG(INFO, "%s: Clear completed (received %zu IPs)",
             __func__, num_entries);
@@ -659,7 +659,7 @@ dbus_server_init(void *data)
     struct dbus_targs *targs = data;
 
     // If we are operating in save mode, connect to netlink for CT programming
-    if (is_load_mode(targs->mode)) {
+    if (is_load_mode()) {
         int ret = connect_to_netlink_conntrack();
 
         // we are not taking any action if there is any error in case of

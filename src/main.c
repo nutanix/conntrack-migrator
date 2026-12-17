@@ -58,10 +58,9 @@
 
 const char *lmct_config_path = "/etc/lmct_config";
 
-enum op_mode current_op_mode = SAVE_IP_MODE;
+enum op_mode mode = SAVE_IP_MODE;
 
 struct ct_delete_args ct_del_args = {
-    .mode = SAVE_IP_MODE,
     /* Only the active union arm is named;
      * The other arm are zero-initialised by the {0} default. */
     .ips_migrated = NULL,
@@ -167,7 +166,7 @@ pthread_wrapper_ct_events(void *data)
 
     targs = (struct ct_events_targs *) data;
     LOG(INFO, "%s: Starting conntrack events thread. mode=%s is_src=%d",
-        __func__, convert_op_mode_to_string(targs->save_config->mode),
+        __func__, convert_op_mode_to_string(),
         targs->is_src);
 
     nl = mnl_socket_open(NETLINK_NETFILTER);
@@ -195,7 +194,7 @@ pthread_wrapper_ct_events(void *data)
     mnl_socket_close(nl);
 
     LOG(INFO, "%s: Finished conntrack events thread. mode=%s is_src=%d",
-        __func__, convert_op_mode_to_string(targs->save_config->mode),
+        __func__, convert_op_mode_to_string(),
         targs->is_src);
 
     return NULL;
@@ -345,7 +344,6 @@ start_in_save_ip_mode(struct save_mode_config *save_config, bool *stop_flag)
         return 0;
     }
 
-    ct_del_args.mode = SAVE_IP_MODE;
     ct_del_args.ips_migrated = save_config->ips_to_migrate;
     if (create_delete_thread() != 0) {
         return -1;
@@ -411,7 +409,6 @@ start_in_save_zone_mode(struct save_mode_config *save_config, bool *stop_flag)
         return 0;
     }
 
-    ct_del_args.mode = SAVE_ZONE_MODE;
     ct_del_args.zones_migrated = save_config->zones_to_migrate;
     if (create_delete_thread() != 0) {
         return -1;
@@ -464,10 +461,9 @@ start_dbus_server(struct dbus_targs *args, struct dmain_config *config,
 
     args->helper_id = config->helper_id;
     args->stop_flag = stop_flag;
-    args->mode = config->cli.mode;
     args->load_config = NULL;
 
-    switch (config->cli.mode) {
+    switch (mode) {
     case LOAD_IP_MODE:
     case LOAD_ZONE_MODE:
         if (config->load_config == NULL) {
@@ -529,16 +525,16 @@ dmain(struct dmain_config *config)
     init_lmct_config(lmct_config_path);
     set_log_level(lmct_conf.log_lvl);
 
-    if (config->cli.mode == LOAD_IP_MODE) {
+    if (mode == LOAD_IP_MODE) {
         LOG(INFO, "%s: LOAD_IP mode (no zone rewrite)", __func__);
-    } else if (config->cli.mode == LOAD_ZONE_MODE) {
+    } else if (mode == LOAD_ZONE_MODE) {
         LOG(INFO, "%s: LOAD_ZONE mode, %d src-to-dst zone map entries",
             __func__, config->cli.num_entries);
     }
 
     dbus_address = getenv("DBUS_SYSTEM_BUS_ADDRESS");
     LOG(INFO, "%s: Starting in mode %s", __func__,
-        convert_op_mode_to_string(config->cli.mode));
+        convert_op_mode_to_string());
     LOG(INFO, "%s: dbus address %s", __func__,
         dbus_address != NULL ? dbus_address : "(unset)");
     LOG(INFO, "%s: helper id: %s", __func__, helper_id);
@@ -558,7 +554,7 @@ dmain(struct dmain_config *config)
         goto cleanup;
     }
     dbus_started = true;
-    switch (config->cli.mode) {
+    switch (mode) {
     case SAVE_IP_MODE:
         save_config = config->save_config;
         config->save_config = NULL;
@@ -637,12 +633,12 @@ main(int argc, char *argv[])
 
     // Perform prechecks on the arguments
     check_args(argc, (const char *const *)argv, &dmain_config.cli);
+    mode = dmain_config.cli.mode;
     if (dmain_config_build(argc, (const char *const *)argv,
                            &dmain_config) != 0) {
         dmain_config_destroy(&dmain_config);
         errx(EXIT_FAILURE, "Failed to build daemon configuration");
     }
-    current_op_mode = dmain_config.cli.mode;
 
     // Fork child
     child_pid = fork();

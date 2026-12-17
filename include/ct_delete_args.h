@@ -26,10 +26,8 @@
  */
 struct ct_delete_args {
     pthread_t tid;                   // Represents the thread ID
-    enum op_mode mode;               // Active SAVE mode; selects which arm
-                                     // of the union below is valid.
 
-    /* mode selects the valid arm of this union. */
+    /* Global mode selects the valid arm of this union. */
     union {
         /* mode == SAVE_IP_MODE */
         struct {

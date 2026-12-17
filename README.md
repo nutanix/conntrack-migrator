@@ -71,7 +71,7 @@ LOAD_ZONE, on the destination hypervisor. Each entry is a port UUID, the zone on
 foo@bar:~$ DBUS_SYSTEM_BUS_ADDRESS=<dbus address> conntrack_migrator 3 <helper-id> <N> <port_uuid_1> <old_ct_zone_1> <new_ct_zone_1> ... <port_uuid_N> <old_ct_zone_N> <new_ct_zone_N>
 ```
 
-SAVE_ZONE, on the source hypervisor. Each entry is a port UUID and the CT zone owned by that port:
+SAVE_ZONE, on the source hypervisor. Each entry is a port UUID and the CT zone owned by that port. `N` may be 0 when the VM is migrated with no allocated CT zone:
 ```shell-session
 foo@bar:~$ DBUS_SYSTEM_BUS_ADDRESS=<dbus address> conntrack_migrator 4 <helper-id> <N> <port_uuid_1> <old_ct_zone_1> ... <port_uuid_N> <old_ct_zone_N>
 ```

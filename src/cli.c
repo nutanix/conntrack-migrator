@@ -71,7 +71,7 @@ create_ips_ht_from_args(const char *const argv[], int num_ips)
  *
  * Args:
  *   @argv      CLI arguments.
- *   @n_entries declared entry count. Must be > 0.
+ *   @n_entries declared entry count. May be 0.
  *
  * Returns:
  *   Zone hashtable, or NULL.
@@ -84,16 +84,19 @@ create_zones_ht_from_args(const char *const argv[], int n_entries)
     GHashTable *ht;
     const int old_zone_offset = 1;
 
-    if (n_entries <= 0) {
-        LOG(ERROR, "%s: non-positive n_entries (%d)", __func__, n_entries);
+    if (n_entries < 0) {
+        LOG(ERROR, "%s: negative n_entries (%d)", __func__, n_entries);
         return NULL;
+    }
+
+    if (n_entries == 0) {
+        return create_hashtable_from_zone_list(NULL, 0);
     }
 
     if (argv == NULL) {
         LOG(ERROR, "%s: argv is NULL", __func__);
         return NULL;
     }
-
 
     zones = g_malloc0(sizeof(*zones) * n_entries);
     for (i = 0; i < n_entries; i++) {
@@ -117,10 +120,10 @@ create_zones_ht_from_args(const char *const argv[], int n_entries)
  * Checks mode is one of 1,2,3,4.
  */
 static void
-check_mode(int mode)
+check_mode(int parsed_mode)
 {
-    if (mode != LOAD_IP_MODE && mode != SAVE_IP_MODE &&
-        mode != LOAD_ZONE_MODE && mode != SAVE_ZONE_MODE) {
+    if (parsed_mode != LOAD_IP_MODE && parsed_mode != SAVE_IP_MODE &&
+        parsed_mode != LOAD_ZONE_MODE && parsed_mode != SAVE_ZONE_MODE) {
         errx(EXIT_FAILURE,
              "Incorrect mode passed. Should be 1 (LOAD_IP), 2 (SAVE_IP), "
              "3 (LOAD_ZONE), or 4 (SAVE_ZONE)\n");
@@ -392,7 +395,12 @@ check_save_zone_cli_args(int argc, const char *const argv[], int *out_n_entries)
 {
     int n_entries;
 
-    if (argc <= ENTRIES_LIST_START_ARG_INDEX) {
+    if (argc == HELPER_ID_ARG_INDEX + 1) {
+        *out_n_entries = 0;
+        return;
+    }
+
+    if (argc < ENTRIES_LIST_START_ARG_INDEX) {
         errx(EXIT_FAILURE,
              "SAVE_ZONE: missing port-zone list. Expected "
              "`conntrack_migrator 4 <helper_id> <N> "
@@ -437,7 +445,13 @@ check_load_zone_cli_args(int argc, const char *const argv[],
 {
     int n_entries;
 
-    if (argc <= ENTRIES_LIST_START_ARG_INDEX) {
+    if (argc == HELPER_ID_ARG_INDEX + 1) {
+        *out_src_dst_zone_map = validate_load_zone_entries(0, argv);
+        *out_n_entries = 0;
+        return;
+    }
+
+    if (argc < ENTRIES_LIST_START_ARG_INDEX) {
         errx(EXIT_FAILURE,
              "LOAD_ZONE: missing port-zone list. Expected "
              "`conntrack_migrator 3 <helper_id> <N> "
@@ -479,7 +493,7 @@ check_load_zone_cli_args(int argc, const char *const argv[],
 void
 check_args(int argc, const char *const argv[], struct cli_mode_config *out)
 {
-    int mode;
+    int parsed_mode;
 
     if (argv == NULL || out == NULL) {
         errx(EXIT_FAILURE,
@@ -493,10 +507,10 @@ check_args(int argc, const char *const argv[], struct cli_mode_config *out)
 
     check_dbus_address_env();
 
-    ensure_cli_arg_is_int_at_least(argv[MODE_ARG_INDEX], &mode, "mode",
+    ensure_cli_arg_is_int_at_least(argv[MODE_ARG_INDEX], &parsed_mode, "mode",
                                    MIN_ACCEPTABLE_VALUE_FOR_MODE);
-    check_mode(mode);
-    out->mode = (enum op_mode) mode;
+    check_mode(parsed_mode);
+    out->mode = (enum op_mode) parsed_mode;
     out->num_entries = 0;
     out->src_dst_zone_map = NULL;
 

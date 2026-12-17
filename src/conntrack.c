@@ -55,8 +55,6 @@ typedef int (*dump_cb)(enum nf_conntrack_msg_type type,
  * zone is no longer on this host. Those entries are stored in ct_store.
  */
 struct delete_ct_dump_cb_args {
-    enum op_mode mode; // selects which arm of the union below is valid
-
     union {
         /* mode == SAVE_IP_MODE */
         struct {
@@ -151,15 +149,13 @@ is_zone_in_hashtable(uint16_t zone, GHashTable *ht)
  * Args:
  *   @type nf message type.
  *   @ct pointer to the conntrack entry.
- *   @mode active SAVE sub-mode.
  *
  * Returns:
  *   true in case the CT entry passes the above mentioned checks,
  *   false otherwise
  */
 static bool
-validate_ct_entry(enum nf_conntrack_msg_type type, const struct nf_conntrack *ct,
-                  enum op_mode mode)
+validate_ct_entry(enum nf_conntrack_msg_type type, const struct nf_conntrack *ct)
 {
     if (nfct_attr_is_set(ct, ATTR_ORIG_IPV4_SRC) <= 0 ||
         nfct_attr_is_set(ct, ATTR_ORIG_IPV4_DST) <= 0) {
@@ -228,12 +224,12 @@ conntrack_dump_callback(enum nf_conntrack_msg_type type,
 
     save_config = data;
 
-    if (!validate_ct_entry(type, ct, save_config->mode)) {
+    if (!validate_ct_entry(type, ct)) {
         return NFCT_CB_CONTINUE;
     }
 
     is_entry_useful = false;
-    switch (save_config->mode) {
+    switch (mode) {
     case SAVE_IP_MODE:
         src_addr = (struct in_addr *)nfct_get_attr(ct, ATTR_ORIG_IPV4_SRC);
         dst_addr = (struct in_addr *)nfct_get_attr(ct, ATTR_ORIG_IPV4_DST);
@@ -387,12 +383,12 @@ conntrack_events_callback(const struct nlmsghdr *nlh, void *data)
 
     nfct_nlmsg_parse(nlh, ct);
 
-    if (!validate_ct_entry(type, ct, ctx->save_config->mode)) {
+    if (!validate_ct_entry(type, ct)) {
         goto out;
     }
 
     /* BPF couldn't pre-filter zone-mode events, so do it in-callback. */
-    switch (ctx->save_config->mode) {
+    switch (mode) {
     case SAVE_ZONE_MODE: {
         uint16_t zone;
         if (!ct_get_migration_zone(ct, &zone)) {
@@ -553,7 +549,7 @@ listen_for_conntrack_events(struct mnl_socket *nl,
 
     // Attach the mode-specific filter to the socket.
     struct nfct_filter *filter = NULL;
-    switch (save_config->mode) {
+    switch (mode) {
     case SAVE_IP_MODE:
         filter = create_nfct_ip_filter(save_config->ips_to_migrate,
                                        is_src_filter);
@@ -570,18 +566,18 @@ listen_for_conntrack_events(struct mnl_socket *nl,
         if (filter_attach_ret == -1) {
             LOG(ERROR, "%s: Failed to attach %s filter to the socket. %s",
                 __func__,
-                save_config->mode == SAVE_ZONE_MODE ? "zone" : "IP",
+                mode == SAVE_ZONE_MODE ? "zone" : "IP",
                 strerror(errno));
             nfct_filter_destroy(filter);
             return -1;
         }
         LOG(INFO, "%s: Attached %s filter to the socket", __func__,
-            save_config->mode == SAVE_ZONE_MODE ? "zone" : "IP");
+            mode == SAVE_ZONE_MODE ? "zone" : "IP");
         nfct_filter_destroy(filter);
-    } else if (save_config->mode == SAVE_IP_MODE ||
-               save_config->mode == SAVE_ZONE_MODE) {
+    } else if (mode == SAVE_IP_MODE ||
+               mode == SAVE_ZONE_MODE) {
         LOG(ERROR, "%s: Failed to create %s filter", __func__,
-            save_config->mode == SAVE_ZONE_MODE ? "zone" : "IP");
+            mode == SAVE_ZONE_MODE ? "zone" : "IP");
         return -1;
     }
 
@@ -831,13 +827,13 @@ delete_conntrack_dump_callback(enum nf_conntrack_msg_type type,
 
     cb_args = data;
 
-    if (!validate_ct_entry(type, ct, cb_args->mode)) {
+    if (!validate_ct_entry(type, ct)) {
         return NFCT_CB_CONTINUE;
     }
 
     in_migrated = false;
     in_on_host = false;
-    switch (cb_args->mode) {
+    switch (mode) {
     case SAVE_IP_MODE: {
         struct in_addr *src_addr, *dst_addr;
 
@@ -946,7 +942,7 @@ ct_destroy_g_wrapper(void *ct)
  *
  * Args:
  *   @handle handle to the netlink socket.
- *   @args   delete-thread arguments. Mode-aware via args->mode.
+ *   @args   delete-thread arguments. Dispatched via global mode.
  */
 static void
 _delete_ct_entries(struct nfct_handle *handle, struct ct_delete_args *args)
@@ -961,9 +957,8 @@ _delete_ct_entries(struct nfct_handle *handle, struct ct_delete_args *args)
                                      NULL, ct_destroy_g_wrapper);
 
     // Take conntrack dump to get the entries to be deleted.
-    cb_args.mode  = args->mode;
     cb_args.ct_store = ct_store;
-    switch (args->mode) {
+    switch (mode) {
     case SAVE_IP_MODE:
         cb_args.ips_migrated = args->ips_migrated;
         cb_args.ips_on_host  = args->ips_on_host;
@@ -985,7 +980,7 @@ _delete_ct_entries(struct nfct_handle *handle, struct ct_delete_args *args)
 
     LOG(INFO, "%s: starting conntrack entry delete (mode=%s). "
         "Entries to delete %d", __func__,
-        convert_op_mode_to_string(args->mode),
+        convert_op_mode_to_string(),
         g_hash_table_size(cb_args.ct_store));
 
     failed = success = 0;
@@ -1002,7 +997,7 @@ _delete_ct_entries(struct nfct_handle *handle, struct ct_delete_args *args)
 
     LOG(INFO, "%s: Finished conntrack entry delete (mode=%s). "
         "Success: %d, Failed: %d", __func__,
-        convert_op_mode_to_string(args->mode), success, failed);
+        convert_op_mode_to_string(), success, failed);
 
 finish:
     if (ct_store != NULL) {
@@ -1040,7 +1035,7 @@ delete_ct_entries(void *data)
     ct_del_args = data;
 
     LOG(INFO, "%s: Starting conntrack delete thread (mode=%s)", __func__,
-        convert_op_mode_to_string(ct_del_args->mode));
+        convert_op_mode_to_string());
     LOG(INFO, "%s: waiting on clear condition.", __func__);
     pthread_mutex_lock(&ct_del_args->mutex);
     while (!ct_del_args->clear_called) {
@@ -1048,9 +1043,9 @@ delete_ct_entries(void *data)
     }
     LOG(INFO, "%s: thread woke up", __func__);
 
-    if ((ct_del_args->mode == SAVE_IP_MODE &&
+    if ((mode == SAVE_IP_MODE &&
          ct_del_args->ips_on_host == NULL) ||
-        (ct_del_args->mode == SAVE_ZONE_MODE &&
+        (mode == SAVE_ZONE_MODE &&
          ct_del_args->zones_on_host == NULL)) {
         LOG(WARNING, "%s: Clear payload was unusable; skipping delete.",
             __func__);

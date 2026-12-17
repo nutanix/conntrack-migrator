@@ -32,7 +32,7 @@ struct data_template {
 /* Schema size depends on the SAVE mode;
 SAVE_ZONE_MODE have REPL attributes for NAT support. */
 struct data_template *
-data_template_new(enum op_mode);
+data_template_new(void);
 
 void
 data_template_destroy(struct data_template *);

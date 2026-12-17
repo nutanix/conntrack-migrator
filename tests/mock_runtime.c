@@ -7,4 +7,4 @@
 
 #include "common.h"
 
-enum op_mode current_op_mode = SAVE_IP_MODE;
+enum op_mode mode = SAVE_IP_MODE;

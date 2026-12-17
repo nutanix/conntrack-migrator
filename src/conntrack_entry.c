@@ -250,7 +250,7 @@ create_bitmap_from_nf_conntrack(const struct nf_conntrack *ct, uint32_t *bm)
     for (i = CT_ATTR_MIN; i < CT_ATTR_MAX; i++) {
         enum nf_conntrack_attr nf_ct_attr;
 
-        if (current_op_mode == SAVE_IP_MODE && is_zone_only_slot(i)) {
+        if (mode == SAVE_IP_MODE && is_zone_only_slot(i)) {
             continue;
         }
 
@@ -386,7 +386,7 @@ apply_or_operation(uint32_t *res_bm, uint32_t *bm,
     int i;
 
     for (i = CT_ATTR_MIN; i < CT_ATTR_MAX; i++) {
-        if (current_op_mode == SAVE_IP_MODE && is_zone_only_slot(i)) {
+        if (mode == SAVE_IP_MODE && is_zone_only_slot(i)) {
             continue;
         }
         // If some value is set in the original bitmap. Retain the value.
