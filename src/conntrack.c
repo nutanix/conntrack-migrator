@@ -387,25 +387,6 @@ conntrack_events_callback(const struct nlmsghdr *nlh, void *data)
         goto out;
     }
 
-    /* BPF couldn't pre-filter zone-mode events, so do it in-callback. */
-    switch (mode) {
-    case SAVE_ZONE_MODE: {
-        uint16_t zone;
-        if (!ct_get_migration_zone(ct, &zone)) {
-            LOG(WARNING, "%s: event has no zone attribute; skipping.",
-                __func__);
-            goto out;
-        }
-        if (!is_zone_in_hashtable(zone, ctx->save_config->zones_to_migrate)) {
-            goto out;
-        }
-        break;
-    }
-    case SAVE_IP_MODE:
-    default:
-        break;
-    }
-
     update_conntrack_store(conn_store, ct, type);
 
 out:
@@ -508,8 +489,8 @@ create_nfct_zone_filter(GHashTable *zones)
  * create/update/deletion of CT entries.
  *
  * In IP and zone modes a BPF filter is attached on the socket so the kernel
- * only delivers events for the relevant IPs or CT zones. The callback keeps
- * the mode-specific match as a correctness guard.
+ * only delivers events for the relevant IPs or CT zones. Dump still filters
+ * in userspace because it does not use this socket.
  *
  * NOTE: this is a blocking call and this function will return only when the
  * callbacks are unregistered on the handle. Set the stop_flag to prevent any
@@ -574,8 +555,7 @@ listen_for_conntrack_events(struct mnl_socket *nl,
         LOG(INFO, "%s: Attached %s filter to the socket", __func__,
             mode == SAVE_ZONE_MODE ? "zone" : "IP");
         nfct_filter_destroy(filter);
-    } else if (mode == SAVE_IP_MODE ||
-               mode == SAVE_ZONE_MODE) {
+    } else {
         LOG(ERROR, "%s: Failed to create %s filter", __func__,
             mode == SAVE_ZONE_MODE ? "zone" : "IP");
         return -1;
