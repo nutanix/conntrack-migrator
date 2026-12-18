@@ -659,13 +659,18 @@ START_TEST(test_src_save_zone_pass)
     ck_assert(ret->data != NULL);
     ck_assert(last_save_mode == SAVE_ZONE_MODE); // on_save threaded zone mode
 
-    // Drive a zone-mode Clear so the server loop quits and we can join.
+    // An older host-agent may still send zone-mode Clear. It must be
+    // accepted as a compatibility no-op so the server loop quits.
+    ct_del_args.clear_called = false;
+    ct_del_args.ips_on_host = NULL;
     proxy = get_lmct_mgmt_proxy(client);
     GStrv zones = g_new(char *, 2);
     zones[0] = g_strdup("5");
     zones[1] = NULL;
     fail_clear = false;
     call_clear_for_test(proxy, zones, true);
+    ck_assert(ct_del_args.clear_called == false);
+    ck_assert(ct_del_args.ips_on_host == NULL);
     mode = SAVE_IP_MODE;
 
     pthread_join(tid, NULL);
@@ -685,6 +690,7 @@ START_TEST(test_src_clear_zone_pass)
     sleep(2);
 
     ct_del_args.clear_called = false;
+    ct_del_args.ips_on_host = NULL;
 
     proxy = get_lmct_mgmt_proxy(client);
     GStrv zones = g_new(char *, 2);
@@ -694,8 +700,8 @@ START_TEST(test_src_clear_zone_pass)
     fail_clear = false;
     call_clear_for_test(proxy, zones, true);
 
-    ck_assert(ct_del_args.clear_called == true);
-    ck_assert(ct_del_args.zones_on_host != NULL);
+    ck_assert(ct_del_args.clear_called == false);
+    ck_assert(ct_del_args.ips_on_host == NULL);
 
     mode = SAVE_IP_MODE;
     pthread_join(tid, NULL);
@@ -715,19 +721,20 @@ START_TEST(test_src_clear_zone_fail)
     sleep(2);
 
     ct_del_args.clear_called = false;
+    ct_del_args.ips_on_host = NULL;
 
     proxy = get_lmct_mgmt_proxy(client);
     GStrv zones = g_new(char *, 2);
     zones[0] = g_strdup("5");
     zones[1] = NULL;
 
-    fail_clear = true;  // mock parser failure -> Clear must not signal
+    fail_clear = true;  // zone-mode Clear is ignored regardless of payload
     call_clear_for_test(proxy, zones, true);
     fail_clear = false;
 
-    // Invalid Clear completes without waking the delete thread.
+    // Zone-mode Clear completes without waking the IP delete thread.
     ck_assert(ct_del_args.clear_called == false);
-    ck_assert(ct_del_args.zones_on_host == NULL);
+    ck_assert(ct_del_args.ips_on_host == NULL);
 
     mode = SAVE_IP_MODE;
     pthread_join(tid, NULL);

@@ -20,26 +20,17 @@
 #include "common.h"
 
 /**
- * Represents the arguments to be passed to the thread responsible
- * for cleanining up the conntrack entries in source hypervisor upon
- * successful migration.
+ * Represents the arguments passed to the thread responsible for cleaning up
+ * IP-selected conntrack entries on the source hypervisor after migration.
+ * Zone-selected entries are cleaned up by OVN when the zone is released.
  */
 struct ct_delete_args {
     pthread_t tid;                   // Represents the thread ID
 
-    /* Global mode selects the valid arm of this union. */
-    union {
-        /* mode == SAVE_IP_MODE */
-        struct {
-            GHashTable *ips_migrated;  // IP addresses migrated from this host
-            GHashTable *ips_on_host;   // IP addresses currently on this host
-        };
-        /* mode == SAVE_ZONE_MODE */
-        struct {
-            GHashTable *zones_migrated; // CT zones migrated from this host
-            GHashTable *zones_on_host;  // CT zones currently owned by ports on this host
-        };
-    };
+    /* IP addresses migrated from this host. */
+    GHashTable *ips_migrated;
+    /* IP addresses currently on this host. */
+    GHashTable *ips_on_host;
 
     bool clear_called;         // Flag to indicate if clear DBUS IPC is invoked
     pthread_mutex_t mutex;            // mutex for the condition var

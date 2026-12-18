@@ -46,27 +46,14 @@ typedef int (*dump_cb)(enum nf_conntrack_msg_type type,
  * during Clear.
  *
  * mode says how this migration identified flows.
- *   SAVE_IP_MODE:       compare the entry's IPs with ips_migrated
- *                      and ips_on_host.
- *   SAVE_ZONE_MODE: compare the entry's zone with zones_migrated
- *                      and zones_on_host.
+ *   SAVE_IP_MODE: compare the entry's IPs with ips_migrated and ips_on_host.
  *
- * An entry is kept for deletion when it was migrated and its IP or
- * zone is no longer on this host. Those entries are stored in ct_store.
+ * An entry is kept for deletion when it was migrated and its IP is no longer
+ * on this host. Those entries are stored in ct_store.
  */
 struct delete_ct_dump_cb_args {
-    union {
-        /* mode == SAVE_IP_MODE */
-        struct {
-            GHashTable *ips_migrated; // IPs for which CT entries have been migrated
-            GHashTable *ips_on_host;  // IPs that are currently present on the host
-        };
-        /* mode == SAVE_ZONE_MODE */
-        struct {
-            GHashTable *zones_migrated; // CT zones for which entries have been migrated
-            GHashTable *zones_on_host;  // CT zones currently owned by ports on this host
-        };
-    };
+    GHashTable *ips_migrated; // IPs for which CT entries have been migrated
+    GHashTable *ips_on_host;  // IPs that are currently present on the host
 
     GHashTable *ct_store;     // CT entries to be deleted
 };
@@ -831,19 +818,6 @@ delete_conntrack_dump_callback(enum nf_conntrack_msg_type type,
                                                  cb_args->ips_on_host);
         break;
     }
-    case SAVE_ZONE_MODE: {
-        uint16_t zone;
-        if (!ct_get_migration_zone(ct, &zone)) {
-            LOG(WARNING, "%s: delete-dump entry has no zone attribute; "
-                "skipping.", __func__);
-            return NFCT_CB_CONTINUE;
-        }
-
-        in_migrated = is_zone_in_hashtable(zone, cb_args->zones_migrated);
-        in_on_host  = (cb_args->zones_on_host != NULL) &&
-                      is_zone_in_hashtable(zone, cb_args->zones_on_host);
-        break;
-    }
     default:
         return NFCT_CB_CONTINUE;
     }
@@ -922,7 +896,7 @@ ct_destroy_g_wrapper(void *ct)
  *
  * Args:
  *   @handle handle to the netlink socket.
- *   @args   delete-thread arguments. Dispatched via global mode.
+ *   @args   IP-mode delete-thread arguments.
  */
 static void
 _delete_ct_entries(struct nfct_handle *handle, struct ct_delete_args *args)
@@ -938,18 +912,8 @@ _delete_ct_entries(struct nfct_handle *handle, struct ct_delete_args *args)
 
     // Take conntrack dump to get the entries to be deleted.
     cb_args.ct_store = ct_store;
-    switch (mode) {
-    case SAVE_IP_MODE:
-        cb_args.ips_migrated = args->ips_migrated;
-        cb_args.ips_on_host  = args->ips_on_host;
-        break;
-    case SAVE_ZONE_MODE:
-        cb_args.zones_migrated = args->zones_migrated;
-        cb_args.zones_on_host  = args->zones_on_host;
-        break;
-    default:
-        break;
-    }
+    cb_args.ips_migrated = args->ips_migrated;
+    cb_args.ips_on_host  = args->ips_on_host;
 
     ret = _conntrack_dump(handle, delete_conntrack_dump_callback, &cb_args);
     if (ret == -1) {
@@ -991,12 +955,11 @@ finish:
  *
  * The following procedure is performed for conntrack entry cleanup:
  * 1. Delete thread is started during initialisation phase of the binary
- *    (in both IP and zone sub-modes; see start_in_save_ip/zone_mode).
- * 2. The migrated set (ips_to_migrate / zones_to_migrate) is pinned on
- *    ct_del_args before this thread is created.
+ *    in IP mode (see start_in_save_ip_mode).
+ * 2. The migrated IP set is pinned on ct_del_args before this thread is
+ *    created.
  * 3. The thread waits on the clear_called condition. dbus-server on
- *    Clear IPC populates the "on host" set (ips_on_host / zones_on_host),
- *    and wakes up this thread.
+ *    Clear IPC populates ips_on_host and wakes up this thread.
  * 4. The delete procedure is performed afterwards. See _delete_ct_entries
  *    for more details.
  *
@@ -1012,6 +975,13 @@ delete_ct_entries(void *data)
     struct ct_delete_args *ct_del_args;
     struct nfct_handle *h;
 
+    if (mode != SAVE_IP_MODE) {
+        LOG(INFO, "%s: skipping delete thread in mode=%s; "
+            "zone cleanup is owned by OVN", __func__,
+            convert_op_mode_to_string());
+        return NULL;
+    }
+
     ct_del_args = data;
 
     LOG(INFO, "%s: Starting conntrack delete thread (mode=%s)", __func__,
@@ -1023,10 +993,7 @@ delete_ct_entries(void *data)
     }
     LOG(INFO, "%s: thread woke up", __func__);
 
-    if ((mode == SAVE_IP_MODE &&
-         ct_del_args->ips_on_host == NULL) ||
-        (mode == SAVE_ZONE_MODE &&
-         ct_del_args->zones_on_host == NULL)) {
+    if (ct_del_args->ips_on_host == NULL) {
         LOG(WARNING, "%s: Clear payload was unusable; skipping delete.",
             __func__);
         goto unlock;

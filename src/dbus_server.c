@@ -382,28 +382,29 @@ complete_on_clear(LmctMgmt *object, GDBusMethodInvocation *invocation)
 /**
  * RPC endpoint for Clear message.
  *
- * This function is called at the source host. At the end of a successful
- * migration, we want to remove the CT entries of the VM that has been
+ * This function is called at the source host. In IP mode, at the end of a
+ * successful migration, we remove the CT entries of the VM that has been
  * migrated from the host. The list of entries that were migrated is already
  * available when the helper starts. The Clear call provides the entries that
  * are still present on this host.
  *
  * MODE:
  * - SAVE_IP_MODE: the Clear payload contains IPv4 addresses.
- * - SAVE_ZONE_MODE: the Clear payload contains decimal CT zones:
- *                    [zone_0, zone_1, ...].
+ * - SAVE_ZONE_MODE: Clear is a compatibility no-op because OVN owns
+ *                    zone cleanup.
  *
- * The payload is parsed into the corresponding on-host set and published
- * to ct_del_args under the lock.
- * The valid Clear path then signals the conntrack delete thread
- * to remove the migrated entries that are no longer present on this host.
+ * In IP mode, the payload is parsed into the on-host set and published to
+ * ct_del_args under the lock. The valid Clear path then signals the
+ * conntrack delete thread to remove the migrated entries that are no longer
+ * present on this host.
  *
  * NOTE: the reason for performing this operation asynchronously is that
  * migrate task should not be held up just for the cleanup. And also since
  * we are aiming for the best effort cleanup cases, async is a better choice.
  *
- * NOTE2: In case on-clear IPC is not invoked, manual cleanup is required
- * before starting the new migration of this VM from/to this host.
+ * NOTE2: In IP mode, if on-clear IPC is not invoked, manual cleanup is
+ * required before starting the new migration of this VM from/to this host.
+ * Zone-mode cleanup is performed by OVN and does not use Clear.
  *
  * Args:
  *   @object LmctMgmt object on which the RPC is called.
@@ -424,9 +425,19 @@ on_clear(LmctMgmt *object, GDBusMethodInvocation *invocation,
     GVariant *args, *var;
     gsize num_entries = 0;
     char **payload;
-    GHashTable *ips_on_host   = NULL;
-    GHashTable *zones_on_host = NULL;
+    GHashTable *ips_on_host = NULL;
     bool parse_ok = false;
+
+    /*
+     * Keep accepting Clear in zone mode for compatibility with older
+     * host-agent versions, but never perform migrator-side zone cleanup.
+     * OVN flushes the complete zone when it releases the port.
+     */
+    if (mode == SAVE_ZONE_MODE) {
+        LOG(INFO, "%s: ignoring Clear in zone mode; OVN owns cleanup",
+            __func__);
+        return complete_on_clear(object, invocation);
+    }
 
     args = g_dbus_method_invocation_get_parameters(invocation);
     var = g_variant_get_child_value(args, 0);
@@ -446,50 +457,24 @@ on_clear(LmctMgmt *object, GDBusMethodInvocation *invocation,
                           (const char **)payload, (int) num_entries);
         parse_ok = (ips_on_host != NULL);
         break;
-    case SAVE_ZONE_MODE:
-        zones_on_host = create_hashtable_from_zone_list(
-                            (const char **)payload, (int) num_entries);
-        parse_ok = (zones_on_host != NULL);
-        break;
     default:
         break;
     }
     g_strfreev(payload);
 
     if (!parse_ok) {
-        LOG(ERROR, "%s: Failed to parse %s payload", __func__,
-            mode == SAVE_IP_MODE ? "ips_on_host"
-                                               : "zones_on_host");
+        LOG(ERROR, "%s: Failed to parse ips_on_host payload", __func__);
         return complete_on_clear(object, invocation);
     }
 
     pthread_mutex_lock(&ct_del_args.mutex);
-    switch (mode) {
-    case SAVE_IP_MODE:
-        ct_del_args.ips_on_host = ips_on_host;
-        break;
-    case SAVE_ZONE_MODE:
-        ct_del_args.zones_on_host = zones_on_host;
-        break;
-    default:
-        break;
-    }
+    ct_del_args.ips_on_host = ips_on_host;
     ct_del_args.clear_called = true;
     pthread_cond_signal(&ct_del_args.clear_called_cond);
     pthread_mutex_unlock(&ct_del_args.mutex);
 
-    switch (mode) {
-    case SAVE_IP_MODE:
-        LOG(INFO, "%s: Clear completed (received %zu IPs)",
-            __func__, num_entries);
-        break;
-    case SAVE_ZONE_MODE:
-        LOG(INFO, "%s: Clear completed (received %zu zones)",
-            __func__, num_entries);
-        break;
-    default:
-        break;
-    }
+    LOG(INFO, "%s: Clear completed (received %zu IPs)",
+        __func__, num_entries);
     return complete_on_clear(object, invocation);
 }
 

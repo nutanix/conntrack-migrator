@@ -603,94 +603,6 @@ START_TEST(test_delete_conntrack)
 }
 END_TEST
 
-START_TEST(test_delete_conntrack_for_zone)
-{
-    conn_store = create_conntrack_store();
-    int num = 5;
-
-    // Zones 10 and 20 are migrated; zone 20 is still owned by a port on
-    // this host, so its entries must be preserved. Zone 99 and the
-    // zone-less entry are untouched by the zone-mode delete.
-    struct nf_conntrack *zone_entry1 = ct_new(
-        "1.1.1.1", "2.2.2.2", 1024, 9090, TCP_CONNTRACK_ESTABLISHED, 1000, 1);
-    nfct_set_attr_u16(zone_entry1, ATTR_ZONE, 10);
-    struct nf_conntrack *zone_entry2 = ct_new(
-        "1.1.1.1", "2.2.2.2", 1029, 9091, TCP_CONNTRACK_SYN_SENT, 1000, 2);
-    nfct_set_attr_u16(zone_entry2, ATTR_ZONE, 10);
-    struct nf_conntrack *zone_entry3 = ct_new(
-        "3.3.3.3", "4.4.4.4", 1024, 9090, TCP_CONNTRACK_ESTABLISHED, 1000, 3);
-    nfct_set_attr_u16(zone_entry3, ATTR_ZONE, 20);
-    struct nf_conntrack *zone_entry4 = ct_new(
-        "5.5.5.5", "6.6.6.6", 1024, 9090, TCP_CONNTRACK_ESTABLISHED, 1000, 4);
-    nfct_set_attr_u16(zone_entry4, ATTR_ZONE, 99);
-
-    struct nf_conntrack *ct_list[5] = {
-        zone_entry1,
-        zone_entry2,
-        zone_entry3,
-        zone_entry4,
-        ct_new("7.7.7.7", "8.8.8.8", 1024, 9090,
-               TCP_CONNTRACK_ESTABLISHED, 1000, 5)
-    };
-
-    int ret = flush_conntrack_for_test();
-    ck_assert(ret == 0);
-
-    ret = conntrack_op_for_test(ct_list, num, NFCT_Q_CREATE);
-    ck_assert(ret == 0);
-
-    struct nfct_handle *h = nfct_open(CONNTRACK, 0);
-    ck_assert(h != NULL);
-
-    // Now migrate zones 10 and 20; zone 20 is still on the host.
-    const uint16_t migrated[] = { 10, 20 };
-    GHashTable *zones_migrated = ht_from_zone_list(migrated, 2);
-    const uint16_t on_host[] = { 20 };
-    GHashTable *zones_on_host = ht_from_zone_list(on_host, 1);
-
-    ck_assert(zones_migrated != NULL);
-    ck_assert(zones_on_host != NULL);
-
-    mode = SAVE_ZONE_MODE;
-    struct ct_delete_args args = {
-        .zones_migrated = zones_migrated,
-        .zones_on_host = zones_on_host,
-        .clear_called = true,
-        .mutex = PTHREAD_MUTEX_INITIALIZER,
-        .clear_called_cond = PTHREAD_COND_INITIALIZER
-    };
-
-    delete_ct_entries(&args);
-
-    // Only the zone-10 entries (mark 1, 2) should be gone. Dump back zones
-    // {10, 20, 99}: zone 10 is included so a failed delete would show up.
-    struct nf_conntrack *exp[2] = {
-        ct_new("3.3.3.3", "4.4.4.4", 1024, 9090,
-               TCP_CONNTRACK_ESTABLISHED, 1000, 3),
-        ct_new("5.5.5.5", "6.6.6.6", 1024, 9090,
-               TCP_CONNTRACK_ESTABLISHED, 1000, 4)
-    };
-    const uint16_t verify_zones[] = { 10, 20, 99 };
-    GHashTable *zones_to_migrate = ht_from_zone_list(verify_zones, 3);
-
-    struct save_mode_config save_config = {
-        .zones_to_migrate = zones_to_migrate
-    };
-    ret = get_conntrack_dump(h, &save_config);
-    ck_assert(ret == 0);
-    ck_assert(g_hash_table_size(conn_store->store) == 2);
-
-    struct nf_conntrack *ct;
-    ct = g_hash_table_lookup(conn_store->store, GUINT_TO_POINTER(3));
-    verify_ct(ct, exp[0]);
-    ck_assert(nfct_get_attr_u16(ct, ATTR_ZONE) == 20);
-
-    ct = g_hash_table_lookup(conn_store->store, GUINT_TO_POINTER(4));
-    verify_ct(ct, exp[1]);
-    ck_assert(nfct_get_attr_u16(ct, ATTR_ZONE) == 99);
-}
-END_TEST
-
 static void *
 pthread_wrapper_ct_events(void *data)
 {
@@ -1067,7 +979,6 @@ conntrack_suite(void)
     tcase_add_test(tc_core, test_append_ct_to_batch);
     tcase_add_test(tc_core, test_create_batch_conntrack);
     tcase_add_test(tc_core, test_delete_conntrack);
-    tcase_add_test(tc_core, test_delete_conntrack_for_zone);
     tcase_add_test(tc_core, test_conntrack_events_for_src);
     tcase_add_test(tc_core, test_conntrack_events_for_dst);
     tcase_add_test(tc_core, test_conntrack_events_for_zone);

@@ -13,8 +13,11 @@ VM connection tracking entries.
 
 ### Responsibilities:
 - On the source host, conntrack-migrator process reads the conntrack entries for
-  the VM’s IP address and transfer them to QEMU via D-Bus. Also, post migration
-  cleanup of these migrated conntrack entries is performed.
+  the VM’s IP address or CT zone and transfers them to QEMU via D-Bus.
+- For IP-based migration, post-migration cleanup of the migrated entries is
+  performed by conntrack-migrator.
+- For zone-based migration, OVN flushes the complete CT zone when it releases
+  the VM's port; conntrack-migrator does not perform a second zone cleanup.
 - On the destination host, read the data from QEMU via D-Bus and program
   the entries in the kernel conntrack table.
 

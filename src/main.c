@@ -61,8 +61,6 @@ const char *lmct_config_path = "/etc/lmct_config";
 enum op_mode mode = SAVE_IP_MODE;
 
 struct ct_delete_args ct_del_args = {
-    /* Only the active union arm is named;
-     * The other arm are zero-initialised by the {0} default. */
     .ips_migrated = NULL,
     .ips_on_host = NULL,
     .clear_called = false,
@@ -279,7 +277,7 @@ create_events_thread(struct save_mode_config *save_config, bool *stop_flag,
 }
 
 /**
- * Start the delete thread on the already filled ct_del_args.
+ * Start the IP-mode delete thread on the already filled ct_del_args.
  * - The thread blocks until clear_called.
  *
  * Returns:
@@ -302,7 +300,7 @@ create_delete_thread(void)
 }
 
 /**
- * Wake the delete thread and join it. Used on SAVE start failure.
+ * Wake the IP-mode delete thread and join it. Used on SAVE start failure.
  */
 static void
 wake_and_join_delete_thread(void)
@@ -388,6 +386,7 @@ cleanup_delete_thread:
 
 /**
  * SAVE_ZONE path: one zone event thread, then dump.
+ * - Zone cleanup is owned by OVN; no delete thread is started here.
  * - No zones: return 0 and start nothing.
  *
  * Args:
@@ -409,35 +408,23 @@ start_in_save_zone_mode(struct save_mode_config *save_config, bool *stop_flag)
         return 0;
     }
 
-    ct_del_args.zones_migrated = save_config->zones_to_migrate;
-    if (create_delete_thread() != 0) {
+    if (create_events_thread(save_config, stop_flag, false,
+                             "ct_events_zone", &zone_targs) != 0) {
         return -1;
     }
 
-    if (create_events_thread(save_config, stop_flag, false,
-                             "ct_events_zone", &zone_targs) != 0) {
-        goto cleanup_delete_thread;
-    }
-
     if (!wait_until_events_socket_ready(zone_targs)) {
-        goto cleanup_delete_thread;
+        *stop_flag = true;
+        pthread_join(zone_targs->tid, NULL);
+        free_events_targs(zone_targs);
+        return -1;
     }
 
     dump_conntrack(save_config);
 
     pthread_join(zone_targs->tid, NULL);
     free_events_targs(zone_targs);
-    pthread_join(ct_del_args.tid, NULL);
     return 0;
-
-cleanup_delete_thread:
-    *stop_flag = true;
-    if (zone_targs != NULL) {
-        pthread_join(zone_targs->tid, NULL);
-    }
-    wake_and_join_delete_thread();
-    free_events_targs(zone_targs);
-    return -1;
 }
 
 /**
