@@ -11,6 +11,7 @@ GLIB_LIBS := $(shell pkg-config --libs gio-2.0 glib-2.0 gobject-2.0 gio-unix-2.0
 LDLIBS := -lmnl \
 					-lnetfilter_conntrack \
 					-lpthread \
+					-luuid \
 					$(GLIB_LIBS)
 
 INCLUDE_DIRS := include/ \
@@ -41,6 +42,7 @@ MAIN_SRCS := common.c \
 							dbus_server.c \
 							log.c \
 							lmct_config.c \
+							cli.c \
 							main.c
 
 DBUS_GENERATED := dbus_vmstate1.c dbus_vmstate1.h
@@ -57,7 +59,8 @@ CONNTRACK_MIGRATOR := $(BUILD_DIR)/conntrack_migrator
 TEST_DIR := tests
 
 MAIN_MOCK_SRCS := mock_log.c \
-									mock_conntrack_entry_print.c
+									mock_conntrack_entry_print.c \
+									mock_runtime.c
 
 MAIN_TEST_SRCS := test_common.c \
 							test_conntrack_entry.c \

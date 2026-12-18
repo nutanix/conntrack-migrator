@@ -45,7 +45,11 @@ int ct_entry_attr_to_size[CT_ATTR_MAX] = {
     [CT_ATTR_TIMEOUT] = UINT32_T_SIZE,
     [CT_ATTR_MARK] = UINT32_T_SIZE,
     [CT_ATTR_STATUS] = UINT32_T_SIZE,
-    [CT_ATTR_LABEL] = UINT32_T_SIZE * CT_LABEL_NUM_WORDS
+    [CT_ATTR_LABEL] = UINT32_T_SIZE * CT_LABEL_NUM_WORDS,
+    [CT_ATTR_L3_SRC_V4_REPL] = UINT32_T_SIZE,
+    [CT_ATTR_L3_DST_V4_REPL] = UINT32_T_SIZE,
+    [CT_ATTR_L4_SRC_PORT_REPL] = UINT16_T_SIZE,
+    [CT_ATTR_L4_DST_PORT_REPL] = UINT16_T_SIZE
 };
 
 enum nf_conntrack_attr ct_entry_attr_to_nf_attr[CT_ATTR_MAX] = {
@@ -70,6 +74,10 @@ enum nf_conntrack_attr ct_entry_attr_to_nf_attr[CT_ATTR_MAX] = {
     [CT_ATTR_MARK] = ATTR_MARK,
     [CT_ATTR_STATUS] = ATTR_STATUS,
     [CT_ATTR_LABEL] = ATTR_CONNLABELS,
+    [CT_ATTR_L3_SRC_V4_REPL] = ATTR_REPL_IPV4_SRC,
+    [CT_ATTR_L3_DST_V4_REPL] = ATTR_REPL_IPV4_DST,
+    [CT_ATTR_L4_SRC_PORT_REPL] = ATTR_REPL_PORT_SRC,
+    [CT_ATTR_L4_DST_PORT_REPL] = ATTR_REPL_PORT_DST,
 };
 
 /**
@@ -205,6 +213,28 @@ get_data_size_from_bitmap(uint32_t *bm)
 }
 
 /**
+ * True for wire-schema slots that should only appear in zone-mode payloads.
+ *
+ * Used to keep IP-mode payloads byte-identical to the pre-Step-2 wire
+ * format: zone-only slots are skipped during bitmap construction even if
+ * the kernel ct object happens to have the corresponding NF attribute set.
+ *
+ * Args:
+ *   @bit_num index in enum conntrack_entry_attribute.
+ *
+ * Returns:
+ *   true if @bit_num is a zone-mode-only slot.
+ */
+static bool
+is_zone_only_slot(int bit_num)
+{
+    return bit_num == CT_ATTR_L3_SRC_V4_REPL ||
+           bit_num == CT_ATTR_L3_DST_V4_REPL ||
+           bit_num == CT_ATTR_L4_SRC_PORT_REPL ||
+           bit_num == CT_ATTR_L4_DST_PORT_REPL;
+}
+
+/**
  * Sets the bits in the bitmap for all the attributes that are set in the
  * nf_conntrack.
  *
@@ -213,12 +243,17 @@ get_data_size_from_bitmap(uint32_t *bm)
  *   @bm pointer to the bitmap.
  */
 static void
-create_bitmap_from_nf_conntrack(struct nf_conntrack *ct, uint32_t *bm)
+create_bitmap_from_nf_conntrack(const struct nf_conntrack *ct, uint32_t *bm)
 {
     int i;
 
     for (i = CT_ATTR_MIN; i < CT_ATTR_MAX; i++) {
         enum nf_conntrack_attr nf_ct_attr;
+
+        if (mode == SAVE_IP_MODE && is_zone_only_slot(i)) {
+            continue;
+        }
+
         nf_ct_attr = ct_entry_attr_to_nf_attr[i];
 
         if (nfct_attr_is_set(ct, nf_ct_attr) <= 0) {
@@ -267,13 +302,18 @@ label_from_nf_bitmask(const struct nfct_bitmask *ct_label)
  *   pointer to the conntrack entry if success, NULL otherwise.
  */
 struct conntrack_entry *
-conntrack_entry_from_nf_conntrack(struct nf_conntrack *ct)
+conntrack_entry_from_nf_conntrack(const struct nf_conntrack *ct)
 {
     struct conntrack_entry *ct_entry;
     int data_size;
     int i;
     void *offset;
     enum nf_conntrack_attr nf_ct_attr;
+
+    if (ct == NULL) {
+        LOG(ERROR, "%s: ct is NULL", __func__);
+        return NULL;
+    }
 
     // Allocate a new conntrack entry.
     ct_entry = conntrack_entry_new();
@@ -339,12 +379,16 @@ err:
  *   @ct pointer to the netlink conntrack entry.
  */
 static void
-apply_or_operation(uint32_t *res_bm, uint32_t *bm, struct nf_conntrack *ct)
+apply_or_operation(uint32_t *res_bm, uint32_t *bm,
+                   const struct nf_conntrack *ct)
 {
     enum nf_conntrack_attr nf_ct_attr;
     int i;
 
     for (i = CT_ATTR_MIN; i < CT_ATTR_MAX; i++) {
+        if (mode == SAVE_IP_MODE && is_zone_only_slot(i)) {
+            continue;
+        }
         // If some value is set in the original bitmap. Retain the value.
         if (is_set_in_bitmap(bm, i)) {
             set_bit_in_bitmap(res_bm, i);
@@ -384,12 +428,21 @@ apply_or_operation(uint32_t *res_bm, uint32_t *bm, struct nf_conntrack *ct)
  */
 struct conntrack_entry *
 get_conntrack_entry_from_update(struct conntrack_entry *ct_entry,
-                                struct nf_conntrack *ct)
+                                const struct nf_conntrack *ct)
 {
     struct conntrack_entry *res_ct_entry;
     int data_size;
     int i;
     void *res_offset, *offset;
+
+    if (ct_entry == NULL) {
+        LOG(ERROR, "%s: ct_entry is NULL", __func__);
+        return NULL;
+    }
+    if (ct == NULL) {
+        LOG(ERROR, "%s: ct is NULL", __func__);
+        return NULL;
+    }
 
     res_ct_entry = conntrack_entry_new();
 

@@ -18,7 +18,7 @@ GNU General Public License version 2.
   <interface name="org.qemu.lmct.Mgmt">
     <property name="Id" type="s" access="read"/>
     <method name="Clear">
-      <arg type="as" name="ip_address_list" direction="in"/>
+      <arg type="as" name="ips_or_zones_on_host" direction="in"/>
     </method>
   </interface>
 </node>

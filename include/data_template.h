@@ -15,6 +15,8 @@
 #ifndef DATA_TEMPLATE_H
 #define DATA_TEMPLATE_H
 
+#include "common.h"
+
 /**
  * This struct instructs the receiving end how to parse the conntrack
  * entries received. num_bits field instructs how many attributes are
@@ -27,6 +29,8 @@ struct data_template {
     uint32_t payload_size; // size of payload array
 };
 
+/* Schema size depends on the SAVE mode;
+SAVE_ZONE_MODE have REPL attributes for NAT support. */
 struct data_template *
 data_template_new(void);
 

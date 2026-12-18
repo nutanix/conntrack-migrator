@@ -14,7 +14,7 @@ jobs:
       - name: Install dependencies
         run: |
           sudo apt update
-          sudo apt install -y gcc libglib2.0-dev libmnl-dev libnetfilter-conntrack-dev check dbus
+          sudo apt install -y gcc libglib2.0-dev libmnl-dev libnetfilter-conntrack-dev uuid-dev check dbus
       - name: Build
         run: |
           make all
@@ -32,7 +32,7 @@ jobs:
         run: |
           dnf install -y 'dnf-command(config-manager)'
           dnf config-manager --set-enabled crb
-          dnf install -y make gcc glib2-devel libmnl-devel check dbus
+          dnf install -y make gcc glib2-devel libmnl-devel libuuid-devel check dbus
       - name: Install gh CLI
         run: |
           dnf config-manager --add-repo https://cli.github.com/packages/rpm/gh-cli.repo
