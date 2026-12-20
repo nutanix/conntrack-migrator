@@ -790,6 +790,7 @@ delete_conntrack_dump_callback(enum nf_conntrack_msg_type type,
                                struct nf_conntrack *ct, void *data)
 {
     struct delete_ct_dump_cb_args *cb_args;
+    struct in_addr *src_addr, *dst_addr;
     bool in_migrated, in_on_host;
 
     cb_args = data;
@@ -798,29 +799,18 @@ delete_conntrack_dump_callback(enum nf_conntrack_msg_type type,
         return NFCT_CB_CONTINUE;
     }
 
-    in_migrated = false;
-    in_on_host = false;
-    switch (mode) {
-    case SAVE_IP_MODE: {
-        struct in_addr *src_addr, *dst_addr;
-
-        src_addr = (struct in_addr *)nfct_get_attr(ct, ATTR_ORIG_IPV4_SRC);
-        dst_addr = (struct in_addr *)nfct_get_attr(ct, ATTR_ORIG_IPV4_DST);
-        if (src_addr == NULL || dst_addr == NULL) {
-            LOG(WARNING, "%s: ct entry with NULL src/dst IP received. "
-                "Skipping.", __func__);
-            return NFCT_CB_CONTINUE;
-        }
-
-        in_migrated = is_src_or_dst_in_hashtable(src_addr, dst_addr,
-                                                 cb_args->ips_migrated);
-        in_on_host  = is_src_or_dst_in_hashtable(src_addr, dst_addr,
-                                                 cb_args->ips_on_host);
-        break;
-    }
-    default:
+    src_addr = (struct in_addr *)nfct_get_attr(ct, ATTR_ORIG_IPV4_SRC);
+    dst_addr = (struct in_addr *)nfct_get_attr(ct, ATTR_ORIG_IPV4_DST);
+    if (src_addr == NULL || dst_addr == NULL) {
+        LOG(WARNING, "%s: ct entry with NULL src/dst IP received. "
+            "Skipping.", __func__);
         return NFCT_CB_CONTINUE;
     }
+
+    in_migrated = is_src_or_dst_in_hashtable(src_addr, dst_addr,
+                                             cb_args->ips_migrated);
+    in_on_host  = is_src_or_dst_in_hashtable(src_addr, dst_addr,
+                                             cb_args->ips_on_host);
 
     if (in_migrated && !in_on_host) {
         uint32_t ct_id;

@@ -451,14 +451,10 @@ on_clear(LmctMgmt *object, GDBusMethodInvocation *invocation,
         return complete_on_clear(object, invocation);
     }
 
-    switch (mode) {
-    case SAVE_IP_MODE:
+    if (mode == SAVE_IP_MODE) {
         ips_on_host = create_hashtable_from_ip_list(
                           (const char **)payload, (int) num_entries);
         parse_ok = (ips_on_host != NULL);
-        break;
-    default:
-        break;
     }
     g_strfreev(payload);
 
