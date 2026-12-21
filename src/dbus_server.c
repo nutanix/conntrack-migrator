@@ -633,9 +633,7 @@ dbus_server_init(void *data)
                 "programming", __func__);
         }
     }
-
     loop = g_main_loop_new(NULL, FALSE);
-
     dbus_id = g_bus_own_name(G_BUS_TYPE_SYSTEM,
                              dbus_name,
                              G_BUS_NAME_OWNER_FLAGS_NONE,
