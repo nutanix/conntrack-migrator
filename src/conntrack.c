@@ -42,19 +42,12 @@ typedef int (*dump_cb)(enum nf_conntrack_msg_type type,
                        void *data);
 
 /**
- * Arguments for the callback that scans the kernel conntrack dump
- * during Clear.
- *
- * mode says how this migration identified flows.
- *   SAVE_IP_MODE: compare the entry's IPs with ips_migrated and ips_on_host.
- *
- * An entry is kept for deletion when it was migrated and its IP is no longer
- * on this host. Those entries are stored in ct_store.
+ * Structure to represent the callback arguments for the dump taken before
+ * deleting the conntrack entries.
  */
 struct delete_ct_dump_cb_args {
     GHashTable *ips_migrated; // IPs for which CT entries have been migrated
     GHashTable *ips_on_host;  // IPs that are currently present on the host
-
     GHashTable *ct_store;     // CT entries to be deleted
 };
 
@@ -791,41 +784,31 @@ delete_conntrack_dump_callback(enum nf_conntrack_msg_type type,
 {
     struct delete_ct_dump_cb_args *cb_args;
     struct in_addr *src_addr, *dst_addr;
-    bool in_migrated, in_on_host;
-
-    cb_args = data;
+    bool in_ips_migrated, in_ips_on_host;
 
     if (!validate_ct_entry(type, ct)) {
         return NFCT_CB_CONTINUE;
     }
 
+    cb_args = data;
     src_addr = (struct in_addr *)nfct_get_attr(ct, ATTR_ORIG_IPV4_SRC);
     dst_addr = (struct in_addr *)nfct_get_attr(ct, ATTR_ORIG_IPV4_DST);
     if (src_addr == NULL || dst_addr == NULL) {
-        LOG(WARNING, "%s: ct entry with NULL src/dst IP received. "
-            "Skipping.", __func__);
-        return NFCT_CB_CONTINUE;
+        LOG(WARNING, "%s: ct entry with NULL src/dst IP received. Skipping.",
+            __func__);
+        return NFCT_CB_FAILURE;
     }
+    in_ips_migrated = is_src_or_dst_in_hashtable(src_addr, dst_addr,
+                                                 cb_args->ips_migrated);
+    in_ips_on_host = is_src_or_dst_in_hashtable(src_addr, dst_addr,
+                                                cb_args->ips_on_host);
 
-    in_migrated = is_src_or_dst_in_hashtable(src_addr, dst_addr,
-                                             cb_args->ips_migrated);
-    in_on_host  = is_src_or_dst_in_hashtable(src_addr, dst_addr,
-                                             cb_args->ips_on_host);
-
-    if (in_migrated && !in_on_host) {
-        uint32_t ct_id;
-
-        if (nfct_attr_is_set(ct, ATTR_ID) <= 0) {
-            LOG(WARNING, "%s: ct entry has no ATTR_ID set; skipping.",
-                __func__);
-            return NFCT_CB_CONTINUE;
-        }
-        ct_id = nfct_get_attr_u32(ct, ATTR_ID);
-
+    if (in_ips_migrated && !in_ips_on_host) {
+        uint32_t ct_id = nfct_get_attr_u32(ct, ATTR_ID);
         if (ct_id == 0) {
             LOG(WARNING, "%s: ct entry with 0 id received. Skipping.",
                 __func__);
-            return NFCT_CB_CONTINUE;
+            return NFCT_CB_FAILURE;
         }
         g_hash_table_insert(cb_args->ct_store, GUINT_TO_POINTER(ct_id), ct);
         return NFCT_CB_STOLEN;
@@ -878,18 +861,22 @@ ct_destroy_g_wrapper(void *ct)
  * migration.
  *
  * To clear up the conntrack entries the following procedure is followed:
- *   1. Take a CT dump from the kernel.
- *   2. For each dumped entry, decide via the mode-aware filter
- *      (delete_conntrack_dump_callback) whether it should be deleted.
- *      Selected entries are stolen into a local ct_store.
- *   3. For each entry in ct_store, send NFCT_Q_DESTROY to the kernel.
+ *   1. Create hashtables for ips_migrated and ips_on_host.
+ *   2. Get the conntrack dump and filter the conntrack entries for which
+ *      either of src/dest ips are present in the ips_migrated but not in
+ *      ips_on_host.
+ *   3. For each of the filtered entry, send the delete call to the netlink
+ *      socket.
  *
  * Args:
  *   @handle handle to the netlink socket.
- *   @args   IP-mode delete-thread arguments.
+ *   @ips_migrated IP addresses for which CT entries have been migrated.
+ *   @ips_on_host IP addresses that are currently present on this host.
  */
 static void
-_delete_ct_entries(struct nfct_handle *handle, struct ct_delete_args *args)
+_delete_ct_entries(struct nfct_handle *handle,
+                   GHashTable *ips_migrated,
+                   GHashTable *ips_on_host)
 {
     struct delete_ct_dump_cb_args cb_args;
     int ret, failed, success;
@@ -901,9 +888,9 @@ _delete_ct_entries(struct nfct_handle *handle, struct ct_delete_args *args)
                                      NULL, ct_destroy_g_wrapper);
 
     // Take conntrack dump to get the entries to be deleted.
+    cb_args.ips_migrated = ips_migrated;
+    cb_args.ips_on_host = ips_on_host;
     cb_args.ct_store = ct_store;
-    cb_args.ips_migrated = args->ips_migrated;
-    cb_args.ips_on_host  = args->ips_on_host;
 
     ret = _conntrack_dump(handle, delete_conntrack_dump_callback, &cb_args);
     if (ret == -1) {
@@ -912,10 +899,8 @@ _delete_ct_entries(struct nfct_handle *handle, struct ct_delete_args *args)
         goto finish;
     }
 
-    LOG(INFO, "%s: starting conntrack entry delete (mode=%s). "
-        "Entries to delete %d", __func__,
-        convert_op_mode_to_string(),
-        g_hash_table_size(cb_args.ct_store));
+    LOG(INFO, "%s: starting conntrack entry delete. "
+        "Entries to delete %d", __func__, g_hash_table_size(cb_args.ct_store));
 
     failed = success = 0;
     // Iterate over the ct_store to delete the entries.
@@ -929,13 +914,12 @@ _delete_ct_entries(struct nfct_handle *handle, struct ct_delete_args *args)
         }
     }
 
-    LOG(INFO, "%s: Finished conntrack entry delete (mode=%s). "
-        "Success: %d, Failed: %d", __func__,
-        convert_op_mode_to_string(), success, failed);
+    LOG(INFO, "%s: Finished conntrack entry delete. Success: %d, Failed: %d",
+        __func__, success, failed);
 
 finish:
     if (ct_store != NULL) {
-        g_hash_table_destroy(ct_store);
+      g_hash_table_destroy(ct_store);
     }
 }
 
@@ -944,17 +928,16 @@ finish:
  * migration.
  *
  * The following procedure is performed for conntrack entry cleanup:
- * 1. Delete thread is started during initialisation phase of the binary
- *    in IP mode (see start_in_save_ip_mode).
- * 2. The migrated IP set is pinned on ct_del_args before this thread is
- *    created.
- * 3. The thread waits on the clear_called condition. dbus-server on
- *    Clear IPC populates ips_on_host and wakes up this thread.
- * 4. The delete procedure is performed afterwards. See _delete_ct_entries
- *    for more details.
+ * 1. Delete thread is started during initialisation phase of the binary.
+ * 2. The ip address passed to the binary are reused as "ips_migrated"
+ * 3. The thread waits on the clear_called condition. This dbus-server on
+ *    Clear IPC will get the IP addresses present on this host (ips_on_host),
+ *    and wake up this thread.
+ * 4. The delete procedure is performed afterwards. See _delete_ct_entries for
+ *    more details.
  *
  *  Args:
- *    @data Pointer to struct ct_delete_args.
+ *    @data Pointer to the delete arguments.
  *
  *  Returns:
  *    NULL
@@ -974,8 +957,7 @@ delete_ct_entries(void *data)
 
     ct_del_args = data;
 
-    LOG(INFO, "%s: Starting conntrack delete thread (mode=%s)", __func__,
-        convert_op_mode_to_string());
+    LOG(INFO, "%s: Starting conntrack delete thread", __func__);
     LOG(INFO, "%s: waiting on clear condition.", __func__);
     pthread_mutex_lock(&ct_del_args->mutex);
     while (!ct_del_args->clear_called) {
@@ -983,19 +965,13 @@ delete_ct_entries(void *data)
     }
     LOG(INFO, "%s: thread woke up", __func__);
 
-    if (ct_del_args->ips_on_host == NULL) {
-        LOG(WARNING, "%s: Clear payload was unusable; skipping delete.",
-            __func__);
-        goto unlock;
-    }
-
     h = nfct_open(CONNTRACK, 0);
     if (h == NULL) {
         LOG(ERROR, "%s: nfct_open failed. %s", __func__, strerror(errno));
         goto unlock;
     }
 
-    _delete_ct_entries(h, ct_del_args);
+    _delete_ct_entries(h, ct_del_args->ips_migrated, ct_del_args->ips_on_host);
     nfct_close(h);
 
 unlock:

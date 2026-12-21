@@ -359,18 +359,6 @@ on_save(VMState1 *object, GDBusMethodInvocation *invocation, gpointer user_data)
     return TRUE;
 }
 
-/**
- * Finish a successful Clear RPC.
- * - Sends the success reply.
- * - Quits the dbus loop.
- *
- * Args:
- *   @object     LmctMgmt object.
- *   @invocation invocation to complete.
- *
- * Returns:
- *   TRUE.
- */
 static gboolean
 complete_on_clear(LmctMgmt *object, GDBusMethodInvocation *invocation)
 {
@@ -418,15 +406,13 @@ complete_on_clear(LmctMgmt *object, GDBusMethodInvocation *invocation)
  */
 static gboolean
 on_clear(LmctMgmt *object, GDBusMethodInvocation *invocation,
-        const gchar *arg_data, gpointer user_data)
+                 const gchar *arg_data, gpointer user_data)
 {
-    LOG(INFO, "%s: Clear start (mode=%s)", __func__,
-        convert_op_mode_to_string());
+    LOG(INFO, "%s: Clear start", __func__);
     GVariant *args, *var;
-    gsize num_entries = 0;
-    char **payload;
-    GHashTable *ips_on_host = NULL;
-    bool parse_ok = false;
+    gsize num_ip_address = 0;
+    char **ip_addresses;
+    GHashTable *ips_on_host;
 
     /*
      * Keep accepting Clear in zone mode for compatibility with older
@@ -441,25 +427,21 @@ on_clear(LmctMgmt *object, GDBusMethodInvocation *invocation,
 
     args = g_dbus_method_invocation_get_parameters(invocation);
     var = g_variant_get_child_value(args, 0);
-    payload = g_variant_dup_strv(var, &num_entries);
+    ip_addresses = g_variant_dup_strv(var, &num_ip_address);
     g_variant_unref(var);
 
-    if (num_entries > INT_MAX) {
+    if (num_ip_address > INT_MAX) {
         LOG(ERROR, "%s: clear payload too large for int (%zu entries)",
-            __func__, num_entries);
-        g_strfreev(payload);
+            __func__, num_ip_address);
+        g_strfreev(ip_addresses);
         return complete_on_clear(object, invocation);
     }
 
-    if (mode == SAVE_IP_MODE) {
-        ips_on_host = create_hashtable_from_ip_list(
-                          (const char **)payload, (int) num_entries);
-        parse_ok = (ips_on_host != NULL);
-    }
-    g_strfreev(payload);
-
-    if (!parse_ok) {
-        LOG(ERROR, "%s: Failed to parse ips_on_host payload", __func__);
+    ips_on_host = create_hashtable_from_ip_list((const char **)ip_addresses,
+                                                num_ip_address);
+    g_strfreev(ip_addresses);
+    if (ips_on_host == NULL) {
+        LOG(ERROR, "%s: Failed to create ips_on_host", __func__);
         return complete_on_clear(object, invocation);
     }
 
@@ -469,8 +451,7 @@ on_clear(LmctMgmt *object, GDBusMethodInvocation *invocation,
     pthread_cond_signal(&ct_del_args.clear_called_cond);
     pthread_mutex_unlock(&ct_del_args.mutex);
 
-    LOG(INFO, "%s: Clear completed (received %zu IPs)",
-        __func__, num_entries);
+    LOG(INFO, "%s: Clear completed", __func__);
     return complete_on_clear(object, invocation);
 }
 
