@@ -12,6 +12,7 @@
  */
 
 #include <errno.h>
+#include <limits.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -42,12 +43,96 @@ static const char *dbus_name = "org.qemu.VMState1";
 static const char *manager_export_path = "/org/qemu";
 static const char *object_path = "/org/qemu/VMState1";
 
+/**
+ * Finish a successful Load RPC.
+ * - Sends the success reply.
+ * - Quits the dbus loop.
+ *
+ * Args:
+ *   @object     VMState1 object.
+ *   @invocation invocation to complete.
+ *
+ * Returns:
+ *   TRUE.
+ */
 static gboolean
 complete_on_load(VMState1 *object, GDBusMethodInvocation *invocation)
 {
     vmstate1_complete_load(object, invocation);
     g_main_loop_quit(loop);
     return TRUE;
+}
+
+/**
+ * LOAD-time zone rewrite hook.
+ *
+ * For each unmarshalled CT entry, looks up its CT zone in the
+ * (old_zone -> new_zone) map and overwrites ATTR_ZONE in place. Entries
+ * whose old_zone is not in the map are dropped.
+ *
+ * Note: only ATTR_ZONE is on the wire (see ct_entry_attr_to_nf_attr in
+ * conntrack_entry.c).
+ *
+ * Args:
+ *   @ct          pointer to the freshly-unmarshalled nf_conntrack object.
+ *   @load_config LOAD-mode config. NULL is treated as IP based pass-through.
+ *
+ * Returns:
+ *   true  -> proceed with this entry (rewrite applied or pass-through).
+ *   false -> drop this entry; caller must not append it to the batch.
+ */
+static bool
+apply_zone_rewrite(struct nf_conntrack *ct,
+                   const struct load_mode_config *load_config,
+                   uint32_t *unmapped)
+{
+    uint16_t old_zone, new_zone;
+    gpointer val;
+
+    if (load_config == NULL) {
+        return true;
+    }
+
+    switch (mode) {
+    case LOAD_IP_MODE:
+        return true;
+    case LOAD_ZONE_MODE:
+        if (load_config->src_dst_zone_map == NULL) {
+            LOG(ERROR, "%s: zone-mode LOAD has no src_dst_zone_map", __func__);
+            return false;
+        }
+        break;
+    default:
+        LOG(ERROR, "%s: unexpected mode on LOAD path", __func__);
+        return false;
+    }
+
+    // Zone-mode LOAD: every entry must carry a CT zone.
+    if (nfct_attr_is_set(ct, ATTR_ZONE) <= 0) {
+        LOG(WARNING, "%s: zone-mode LOAD received entry with no ATTR_ZONE; "
+            "dropping.", __func__);
+        return false;
+    }
+
+    old_zone = nfct_get_attr_u16(ct, ATTR_ZONE);
+
+    /* _extended distinguishes "key not in map" from "key maps to value
+     * whose GUINT_TO_POINTER is NULL". */
+    if (!g_hash_table_lookup_extended(load_config->src_dst_zone_map,
+                                      GUINT_TO_POINTER((guint) old_zone),
+                                      NULL, &val)) {
+        if (unmapped != NULL) {
+            (*unmapped)++;
+        }
+        return false;
+    }
+    new_zone = (uint16_t) GPOINTER_TO_UINT(val);
+
+    nfct_set_attr_u16(ct, ATTR_ZONE, new_zone);
+
+    LOG(VERBOSE, "%s: rewrote zone %u -> %u",
+        __func__, (unsigned) old_zone, (unsigned) new_zone);
+    return true;
 }
 
 /**
@@ -86,7 +171,9 @@ on_load(VMState1 *object, GDBusMethodInvocation *invocation,
         const gchar *arg_data, gpointer user_data)
 {
 
+    struct dbus_targs *targs = user_data;
     GVariant *args, *var;
+    uint32_t unmapped = 0;
     gsize size;
     void *payload;
     uint32_t payload_size;
@@ -115,17 +202,20 @@ on_load(VMState1 *object, GDBusMethodInvocation *invocation,
     if (nl == NULL) {
         LOG(ERROR, "%s: Cannot create conntrack in kernel CT. socket is NULL",
             __func__);
+        g_variant_unref(var);
         return complete_on_load(object, invocation);
     }
 
     if (payload == NULL) {
         LOG(INFO, "%s: Received NULL payload. Exiting.", __func__);
+        g_variant_unref(var);
         return complete_on_load(object, invocation);
     }
 
     ct = nfct_new();
     if (ct == NULL) {
         LOG(ERROR, "%s: cannot allocate nf_conntrack", __func__);
+        g_variant_unref(var);
         return complete_on_load(object, invocation);
     }
 
@@ -136,6 +226,7 @@ on_load(VMState1 *object, GDBusMethodInvocation *invocation,
 
     if (payload_size == 0) {
         LOG(WARNING, "%s: received payload size as 0", __func__);
+        g_variant_unref(var);
         return complete_on_load(object, invocation);
     }
 
@@ -148,6 +239,7 @@ on_load(VMState1 *object, GDBusMethodInvocation *invocation,
     batch = mnl_nlmsg_batch_start(send_buf, MNL_SOCKET_BUFFER_SIZE);
     if (batch == NULL) {
         LOG(ERROR, "%s: Cannot create a batch.", __func__);
+        g_variant_unref(var);
         return complete_on_load(object, invocation);
     }
 
@@ -158,10 +250,21 @@ on_load(VMState1 *object, GDBusMethodInvocation *invocation,
         payload += bytes_read;
         total_bytes_read += bytes_read;
 
+        // Apply the LOAD-time zone rewrite.
+        if (!apply_zone_rewrite(ct, targs->load_config, &unmapped)) {
+            label = NULL;
+            continue;
+        }
+
         curr_batch_offset = mnl_nlmsg_batch_current(batch);
 
-        // Do the programming here
-        append_ct_to_batch(curr_batch_offset, ct, label, seq++);
+        // If the build failed the partial header
+        // the next iteration reuses the same curr_batch_offset
+        // so the next iteration overwrites it.
+        if (append_ct_to_batch(curr_batch_offset, ct, label, seq++) < 0) {
+            label = NULL;
+            continue;
+        }
         label = NULL;
         // If there is space in batch, add the entry to it
         if (mnl_nlmsg_batch_next(batch)) {
@@ -181,7 +284,13 @@ on_load(VMState1 *object, GDBusMethodInvocation *invocation,
     }
     mnl_nlmsg_batch_stop(batch);
 
+    if (unmapped > 0) {
+        LOG(WARNING, "%s: dropped %u entries whose zone was not in the map",
+            __func__, unmapped);
+    }
+
     LOG(INFO, "%s: Load end. Bytes read %d", __func__, payload_size);
+    g_variant_unref(var);
     return complete_on_load(object, invocation);
 }
 
@@ -261,20 +370,29 @@ complete_on_clear(LmctMgmt *object, GDBusMethodInvocation *invocation)
 /**
  * RPC endpoint for Clear message.
  *
- * This function is called at the source host. At the end of
- * successful migration, we want to remove the CT entries of the VM that has
- * been migrated from the host. This function receives the list of ip_address
- * that are currently present on this host. The list of ip_address that have
- * been migrated are already available to us when we started the helper.
- * Thus, on receiving the clear call we signal the conntrack delete thread to
- * clear the migrated conntrack entries.
+ * This function is called at the source host. In IP mode, at the end of a
+ * successful migration, we remove the CT entries of the VM that has been
+ * migrated from the host. The list of entries that were migrated is already
+ * available when the helper starts. The Clear call provides the entries that
+ * are still present on this host.
+ *
+ * MODE:
+ * - SAVE_IP_MODE: the Clear payload contains IPv4 addresses.
+ * - SAVE_ZONE_MODE: Clear is a compatibility no-op because OVN owns
+ *                    zone cleanup.
+ *
+ * In IP mode, the payload is parsed into the on-host set and published to
+ * ct_del_args under the lock. The valid Clear path then signals the
+ * conntrack delete thread to remove the migrated entries that are no longer
+ * present on this host.
  *
  * NOTE: the reason for performing this operation asynchronously is that
  * migrate task should not be held up just for the cleanup. And also since
  * we are aiming for the best effort cleanup cases, async is a better choice.
  *
- * NOTE2: In case on-clear IPC is not invoked, manual cleanup is required
- * before starting the new migration of this VM from/to this host.
+ * NOTE2: In IP mode, if on-clear IPC is not invoked, manual cleanup is
+ * required before starting the new migration of this VM from/to this host.
+ * Zone-mode cleanup is performed by OVN and does not use Clear.
  *
  * Args:
  *   @object LmctMgmt object on which the RPC is called.
@@ -296,9 +414,28 @@ on_clear(LmctMgmt *object, GDBusMethodInvocation *invocation,
     char **ip_addresses;
     GHashTable *ips_on_host;
 
+    /*
+     * Keep accepting Clear in zone mode for compatibility with older
+     * host-agent versions, but never perform migrator-side zone cleanup.
+     * OVN flushes the complete zone when it releases the port.
+     */
+    if (mode == SAVE_ZONE_MODE) {
+        LOG(INFO, "%s: ignoring Clear in zone mode; OVN owns cleanup",
+            __func__);
+        return complete_on_clear(object, invocation);
+    }
+
     args = g_dbus_method_invocation_get_parameters(invocation);
     var = g_variant_get_child_value(args, 0);
     ip_addresses = g_variant_dup_strv(var, &num_ip_address);
+    g_variant_unref(var);
+
+    if (num_ip_address > INT_MAX) {
+        LOG(ERROR, "%s: clear payload too large for int (%zu entries)",
+            __func__, num_ip_address);
+        g_strfreev(ip_addresses);
+        return complete_on_clear(object, invocation);
+    }
 
     ips_on_host = create_hashtable_from_ip_list((const char **)ip_addresses,
                                                 num_ip_address);
@@ -484,7 +621,7 @@ dbus_server_init(void *data)
     struct dbus_targs *targs = data;
 
     // If we are operating in save mode, connect to netlink for CT programming
-    if (targs->mode == LOAD_MODE) {
+    if (is_load_mode()) {
         int ret = connect_to_netlink_conntrack();
 
         // we are not taking any action if there is any error in case of
@@ -509,6 +646,7 @@ dbus_server_init(void *data)
     g_main_loop_run(loop);
     g_bus_unown_name(dbus_id);
     g_main_loop_unref(loop);
+    loop = NULL;
 
     // Set the boolean flag to true, so that netlink threads can
     // gracefully exit

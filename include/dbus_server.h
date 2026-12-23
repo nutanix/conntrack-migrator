@@ -23,22 +23,11 @@
 
 #include "common.h"
 
-/**
- * Represents the mode of operation for the lmct_qemu_helper
- */
-enum op_mode {
-    LOAD_MODE = 1, // Read from dbus and program entries into kernel
-    SAVE_MODE = 2  // Read from kernel and send to dbus
-};
-
-/**
- * Represents the arguments to be passed to the dbus_server thread.
- */
 struct dbus_targs {
     pthread_t tid;           // represents the thread id
     const char *helper_id;   // helper_id used to export the object
     bool *stop_flag;         // flag to stop the thread listening for events
-    enum op_mode mode;       // mode of operation LOAD/SAVE
+    struct load_mode_config *load_config; // Used by LOAD modes; NULL in SAVE
 };
 
 void *
